@@ -1,0 +1,155 @@
+{
+  "score": 2,
+  "summary": "Bộ rules mẫu đã biên dịch và vượt qua 118 kiểm thử ACL/schema trên Firestore Emulator Standard. Điểm tổng thể còn thấp vì nhiều truy vấn Android hiện tại chưa tương thích và cần đổi schema cho danh sách phòng công khai; không được coi là bản thay thế có thể Publish rồi chạy toàn bộ app ngay.",
+  "prototypeNotice": "I've set up prototype Security Rules to keep the data in Firestore safe. They are designed to be secure for owner-scoped profiles, landlord-owned resources, tenant-specific invoices, validated writes, and verified notification relationships. However, you should review and verify them before broadly sharing your app. If you'd like, I can help you harden these rules.",
+  "validation": {
+    "project": "demo-renthub-rules",
+    "emulator": "cloud-firestore-emulator-v1.22.0",
+    "edition": "STANDARD",
+    "passed": 118,
+    "failed": 0,
+    "liveProjectChanged": false,
+    "liveEditionVerified": false,
+    "reasonLiveEditionUnknown": "Firebase CLI chưa đăng nhập; ảnh Console xác định (default) dùng Native API.",
+    "command": "npx -y firebase-tools@latest emulators:exec --project demo-renthub-rules --config firebase.emulator.json --only firestore \"node firebase-tests/rules.test.mjs\""
+  },
+  "findings": [
+    {
+      "check": "Business Logic vs. Rules / Query Mismatch",
+      "severity": "major",
+      "issue": "Android còn truy vấn toàn bộ users, rooms, invoices, rental_requests, issues và announcements rồi lọc tại máy. Các truy vấn này bị rules từ chối. rooms đang trộn thông tin tìm phòng với tên/SĐT người thuê.",
+      "recommendation": "Thực hiện các thay đổi Java/schema trong COMPATIBILITY.txt; tách danh sách phòng đã lược bỏ dữ liệu riêng và dùng truy vấn theo UID. Chưa sửa Java trong lần cung cấp rules này."
+    },
+    {
+      "check": "Audience / Notification Context",
+      "severity": "major",
+      "issue": "Code đăng bản tin ALL chưa điền phòng nhận, NotificationModel chưa có roomId cho thông báo bản tin. Dữ liệu mới cần đầy đủ ngữ cảnh để rules xét quyền.",
+      "recommendation": "Điền targetRoomIds/targetRoomNames khi chọn ALL, bổ sung roomId cho từng notification, migrate bài cũ. Quá 5 phòng cần chia bài hoặc xử lý backend."
+    },
+    {
+      "check": "Legacy Schema",
+      "severity": "moderate",
+      "issue": "Dữ liệu cũ thiếu UID/timestamp/tenantId hoặc sai schema có thể đọc theo ACL nhưng sẽ không cập nhật được. CLI chưa đọc dữ liệu thật để xác minh.",
+      "recommendation": "Kiểm tra hồ sơ Auth thiếu Firestore; migrate bằng Console/công cụ quản trị. Không cấp quyền dựa trên tên người hoặc tự chọn vai trò mặc định."
+    },
+    {
+      "check": "Authentication / Tenancy",
+      "severity": "minor",
+      "issue": "LANDLORD/TENANT là loại tài khoản được tự đăng ký theo RoleSelectionActivity. Quyền LANDLORD chỉ áp dụng cho tài nguyên của chính UID, không xác minh quyền sở hữu bất động sản hoặc sự đồng ý thuê ngoài đời.",
+      "recommendation": "Nếu sản phẩm cần xác minh chủ trọ, dùng backend/custom claims và quy trình xác minh trước khi cấp chức năng tạo phòng."
+    },
+    {
+      "check": "Action Replay / Abuse",
+      "severity": "minor",
+      "issue": "Không có counter trong schema. Người có quan hệ hợp lệ vẫn có thể tạo nhiều notification UUID cho cùng một đối tượng; rules không giới hạn tốc độ gửi.",
+      "recommendation": "Nếu triển khai rộng, gửi thông báo qua backend, đặt khóa chống trùng và giới hạn tần suất."
+    }
+  ],
+  "attacks": [
+    {
+      "id": 1,
+      "check": "Public List Exploit",
+      "outcome": "Bị chặn: khách không đọc hồ sơ; truy vấn dữ liệu riêng không có điều kiện UID bị từ chối."
+    },
+    {
+      "id": 2,
+      "check": "Unauthorized Read/Write",
+      "outcome": "Bị chặn trên users/rooms/rental_requests/invoices/issues/announcements/notifications bằng kiểm thử hai chủ trọ và hai người thuê."
+    },
+    {
+      "id": 3,
+      "check": "Update Bypass",
+      "outcome": "Bị chặn: tên quá dài, nội dung bản tin quá dài, trường lạ, số tiền sai trên update đều bị từ chối."
+    },
+    {
+      "id": 4,
+      "check": "Ownership Hijacking Create",
+      "outcome": "Bị chặn khi giả UID hồ sơ, chủ phòng, tenantId hoặc landlordId yêu cầu thuê và hóa đơn."
+    },
+    {
+      "id": 5,
+      "check": "Ownership Hijacking Update",
+      "outcome": "Bị chặn khi đổi landlordId của phòng/hóa đơn, tenantId hóa đơn hoặc receiverId thông báo."
+    },
+    {
+      "id": 6,
+      "check": "Immutable Fields",
+      "outcome": "Bị chặn khi đổi UID/role/createdAt hồ sơ, createdAt hóa đơn và định danh sự cố."
+    },
+    {
+      "id": 7,
+      "check": "Type Juggling",
+      "outcome": "Bị chặn khi phone là số hoặc occupants chứa phần tử số."
+    },
+    {
+      "id": 8,
+      "check": "Create vs Update Validators",
+      "outcome": "Mọi allow create/update đều gọi validX tương ứng. Xóa trường fullName hoặc chèn trường ngoài schema bị từ chối."
+    },
+    {
+      "id": 9,
+      "check": "Resource Exhaustion",
+      "outcome": "Bị chặn với trường quá dài/mảng hơn 20 phần tử. Mọi chuỗi và từng phần tử mảng được kiểm tra kiểu và giới hạn. Bài gửi tối đa 5 phòng."
+    },
+    {
+      "id": 10,
+      "check": "Required Field Omission",
+      "outcome": "Bị chặn khi xóa fullName; hồ sơ và các collection có hasAll/hasOnly."
+    },
+    {
+      "id": 11,
+      "check": "Privilege Escalation",
+      "outcome": "Bị chặn ADMIN/isAdmin và thay role. Tự đăng ký LANDLORD là nghiệp vụ dự án, không mở quyền quản trị hay dữ liệu của chủ trọ khác."
+    },
+    {
+      "id": 12,
+      "check": "Schema Pollution",
+      "outcome": "Bị chặn trường isAdmin/otherField và collection ngoài danh sách."
+    },
+    {
+      "id": 13,
+      "check": "Invalid State Transition",
+      "outcome": "Bị chặn tự tạo APPROVED, tenant tự duyệt, đổi kết quả đã duyệt, mở lại sự cố DONE. Cho phép chuyển thẳng PENDING->DONE để sửa nhanh theo nghiệp vụ."
+    },
+    {
+      "id": 14,
+      "check": "Path Scoping",
+      "outcome": "Bị chặn targetRoomIds chứa đường dẫn và chọn phòng chủ trọ khác; ảnh file:// bị từ chối. Link ảnh https/content là nội dung người dùng, không được coi là nguồn quyền."
+    },
+    {
+      "id": 15,
+      "check": "Timestamp Manipulation",
+      "outcome": "Đăng ký/yêu cầu thuê dùng serverTimestamp. Thông báo/sự cố quá cũ bị từ chối; timestamp tạo bất biến trên update. Cho lệch 5 phút trước/1 phút sau cho thời gian client."
+    },
+    {
+      "id": 16,
+      "check": "Negative Value / Overflow",
+      "outcome": "Số tiền âm/quá giới hạn/tổng tiền sai bị từ chối. Giá phòng là chuỗi định dạng đúng code hiện tại và được giới hạn độ dài."
+    },
+    {
+      "id": 17,
+      "check": "Mixed Content Leak",
+      "outcome": "Người khác không đọc users hoặc rooms chứa thông tin người thuê. ALL cũng không mở đọc chéo chủ trọ. Tìm phòng công khai cần schema tách riêng."
+    },
+    {
+      "id": 18,
+      "check": "Counter / Action Replay",
+      "outcome": "Không có counter. Không thể giả người gửi/người nhận/loại SYSTEM; chống trùng notification chưa có và được ghi nhận trong findings."
+    },
+    {
+      "id": 19,
+      "check": "Orphaned Subcollections",
+      "outcome": "Đọc subcollection cha không tồn tại và ghi subcollection không khai báo đều bị từ chối."
+    },
+    {
+      "id": 20,
+      "check": "Query Mismatch",
+      "outcome": "Truy vấn đúng UID của phòng/yêu cầu thuê/hóa đơn/sự cố/thông báo và bản tin của tác giả đều đạt. Truy vấn cũ tải toàn bộ bị từ chối có chủ đích; xem COMPATIBILITY.txt."
+    },
+    {
+      "id": 21,
+      "check": "Validator Pattern",
+      "outcome": "Đã rà thủ công mọi allow update; tất cả có validX và kiểm tra danh tính/affectedKeys. Kiểm thử sửa toàn bộ Invoice model và cập nhật hợp lệ đều đạt."
+    }
+  ]
+}

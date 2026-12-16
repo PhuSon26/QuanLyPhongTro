@@ -1,0 +1,822 @@
+rules_version = '2';
+
+// Rules cho database (default) của RentHub.
+// Các collection: users, rooms, rental_requests, invoices,
+// issues, announcements, notifications và chat_messages.
+// Các đường dẫn không được khai báo mặc định bị từ chối.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Các hàm kiểm tra dùng chung.
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function owner(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    function text(v, minLen, maxLen) {
+      return v is string
+        && v.size() >= minLen
+        && v.size() <= maxLen;
+    }
+
+    function uid(v) {
+      return text(v, 1, 128)
+        && !v.matches('.*[/].*');
+    }
+
+    function optionalText(d, key, maxLen) {
+      return !(key in d)
+        || d[key] == null
+        || text(d[key], 0, maxLen);
+    }
+
+    function image(v) {
+      return text(v, 0, 2048)
+        && (
+          v == ''
+          || v.matches('https://.*')
+          || v.matches('content://.*')
+        );
+    }
+
+    function strings(v, maxCount, maxLen) {
+      return v is list
+        && v.size() <= maxCount
+        && v.size() <= 20
+        && (v.size() <= 0 || text(v[0], 0, maxLen))
+        && (v.size() <= 1 || text(v[1], 0, maxLen))
+        && (v.size() <= 2 || text(v[2], 0, maxLen))
+        && (v.size() <= 3 || text(v[3], 0, maxLen))
+        && (v.size() <= 4 || text(v[4], 0, maxLen))
+        && (v.size() <= 5 || text(v[5], 0, maxLen))
+        && (v.size() <= 6 || text(v[6], 0, maxLen))
+        && (v.size() <= 7 || text(v[7], 0, maxLen))
+        && (v.size() <= 8 || text(v[8], 0, maxLen))
+        && (v.size() <= 9 || text(v[9], 0, maxLen))
+        && (v.size() <= 10 || text(v[10], 0, maxLen))
+        && (v.size() <= 11 || text(v[11], 0, maxLen))
+        && (v.size() <= 12 || text(v[12], 0, maxLen))
+        && (v.size() <= 13 || text(v[13], 0, maxLen))
+        && (v.size() <= 14 || text(v[14], 0, maxLen))
+        && (v.size() <= 15 || text(v[15], 0, maxLen))
+        && (v.size() <= 16 || text(v[16], 0, maxLen))
+        && (v.size() <= 17 || text(v[17], 0, maxLen))
+        && (v.size() <= 18 || text(v[18], 0, maxLen))
+        && (v.size() <= 19 || text(v[19], 0, maxLen));
+    }
+
+    function images(v) {
+      return strings(v, 20, 2048)
+        && (v.size() <= 0 || image(v[0]))
+        && (v.size() <= 1 || image(v[1]))
+        && (v.size() <= 2 || image(v[2]))
+        && (v.size() <= 3 || image(v[3]))
+        && (v.size() <= 4 || image(v[4]))
+        && (v.size() <= 5 || image(v[5]))
+        && (v.size() <= 6 || image(v[6]))
+        && (v.size() <= 7 || image(v[7]))
+        && (v.size() <= 8 || image(v[8]))
+        && (v.size() <= 9 || image(v[9]))
+        && (v.size() <= 10 || image(v[10]))
+        && (v.size() <= 11 || image(v[11]))
+        && (v.size() <= 12 || image(v[12]))
+        && (v.size() <= 13 || image(v[13]))
+        && (v.size() <= 14 || image(v[14]))
+        && (v.size() <= 15 || image(v[15]))
+        && (v.size() <= 16 || image(v[16]))
+        && (v.size() <= 17 || image(v[17]))
+        && (v.size() <= 18 || image(v[18]))
+        && (v.size() <= 19 || image(v[19]));
+    }
+
+    function numberIn(v, maxValue) {
+      return v is number
+        && v >= 0
+        && v <= maxValue;
+    }
+
+    function recentTimestamp(v) {
+      return v is timestamp
+        && v >= request.time - duration.value(5, 'm')
+        && v <= request.time + duration.value(1, 'm');
+    }
+
+    function recentMillis(v) {
+      return v is int
+        && v >= request.time.toMillis() - 300000
+        && v <= request.time.toMillis() + 60000;
+    }
+
+    function roleIs(role) {
+      return signedIn()
+        && get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.role == role;
+    }
+
+    function landlord() {
+      return roleIs('LANDLORD');
+    }
+
+    function tenant() {
+      return roleIs('TENANT');
+    }
+
+    function roomData(roomId) {
+      return get(
+        /databases/$(database)/documents/rooms/$(roomId)
+      ).data;
+    }
+
+    function roomOwner(roomId) {
+      return owner(roomData(roomId).landlordId);
+    }
+
+    function roomTenant(roomId) {
+      return signedIn()
+        && roomData(roomId).get('tenantId', '') == request.auth.uid;
+    }
+
+    function ownedRoomAt(ids, i) {
+      return ids.size() <= i
+        || (uid(ids[i]) && roomOwner(ids[i]));
+    }
+
+    function roomAudienceAt(ids, i, userId) {
+      return ids.size() > i
+        && uid(ids[i])
+        && roomData(ids[i]).get('tenantId', '') == userId;
+    }
+
+    // Hồ sơ người dùng.
+    function validUser(d, userId) {
+      return d.keys().hasAll([
+          'uid', 'fullName', 'email',
+          'phone', 'role', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'uid', 'fullName', 'email',
+          'phone', 'role', 'createdAt',
+          'avatarUrl', 'notificationsEnabled'
+        ])
+        && d.uid == userId
+        && uid(d.uid)
+        && text(d.fullName, 1, 150)
+        && text(d.phone, 1, 30)
+        && text(d.email, 3, 254)
+        && d.email.matches('[^@ ]+@[^@ ]+[.][^@ ]+')
+        && d.role in ['LANDLORD', 'TENANT']
+        && d.createdAt is timestamp
+        && (
+          !('avatarUrl' in d)
+          || image(d.avatarUrl)
+        )
+        && (
+          !('notificationsEnabled' in d)
+          || d.notificationsEnabled is bool
+        );
+    }
+
+    match /users/{userId} {
+      allow read: if owner(userId);
+
+      allow create: if owner(userId)
+        && validUser(request.resource.data, userId)
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if owner(userId)
+        && validUser(request.resource.data, userId)
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'fullName', 'phone',
+            'avatarUrl', 'notificationsEnabled'
+          ]);
+
+      allow delete: if false;
+    }
+
+    // Tin nhắn giữa chủ trọ và người thuê.
+    function chatUid(value) {
+      return value is string
+        && value.size() > 0
+        && value.size() <= 128
+        && !value.matches('.*[/].*');
+    }
+
+    function validChatMessage(data) {
+      return data.keys().hasAll([
+          'roomId', 'landlordId', 'tenantId',
+          'senderId', 'receiverId', 'text',
+          'createdAt', 'read', 'readAt'
+        ])
+        && data.keys().hasOnly([
+          'roomId', 'landlordId', 'tenantId',
+          'senderId', 'receiverId', 'text',
+          'createdAt', 'read', 'readAt'
+        ])
+        && chatUid(data.roomId)
+        && chatUid(data.landlordId)
+        && chatUid(data.tenantId)
+        && chatUid(data.senderId)
+        && chatUid(data.receiverId)
+        && data.landlordId != data.tenantId
+        && (
+          (
+            data.senderId == data.landlordId
+            && data.receiverId == data.tenantId
+          )
+          ||
+          (
+            data.senderId == data.tenantId
+            && data.receiverId == data.landlordId
+          )
+        )
+        && data.text is string
+        && data.text.size() > 0
+        && data.text.size() <= 2000
+        && data.createdAt is timestamp
+        && data.read is bool
+        && (
+          (
+            !data.read
+            && data.readAt == null
+          )
+          ||
+          (
+            data.read
+            && data.readAt is timestamp
+          )
+        );
+    }
+
+    function chatRoomMatches(data) {
+      let room = get(
+        /databases/$(database)/documents/rooms/$(data.roomId)
+      ).data;
+
+      return room.landlordId == data.landlordId
+        && room.tenantId == data.tenantId;
+    }
+
+    match /chat_messages/{messageId} {
+      allow read: if request.auth != null
+        && (
+          resource.data.landlordId == request.auth.uid
+          || resource.data.tenantId == request.auth.uid
+          || resource.data.receiverId == request.auth.uid
+        );
+
+      allow create: if request.auth != null
+        && validChatMessage(request.resource.data)
+        && request.resource.data.senderId == request.auth.uid
+        && chatRoomMatches(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.read == false
+        && request.resource.data.readAt == null;
+
+      // Chỉ người nhận được xác nhận đã đọc.
+      allow update: if request.auth != null
+        && resource.data.receiverId == request.auth.uid
+        && validChatMessage(request.resource.data)
+        && resource.data.read == false
+        && request.resource.data.read == true
+        && request.resource.data.readAt == request.time
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly(['read', 'readAt']);
+
+      allow delete: if false;
+    }
+
+    // Quản lý phòng trọ.
+    function validRoom(d) {
+      return d.keys().hasAll([
+          'name', 'location', 'area', 'price',
+          'status', 'maxOccupants', 'occupants',
+          'landlordId', 'landlordName', 'landlordPhone',
+          'tenantName', 'tenantPhone', 'images', 'imageUrl'
+        ])
+        && d.keys().hasOnly([
+          'id', 'name', 'location', 'area', 'price',
+          'status', 'maxOccupants', 'occupants',
+          'landlordId', 'landlordName', 'landlordPhone',
+          'tenantId', 'tenantName', 'tenantPhone',
+          'images', 'imageUrl'
+        ])
+        && optionalText(d, 'id', 128)
+        && uid(d.landlordId)
+        && text(d.name, 1, 150)
+        && text(d.location, 0, 500)
+        && text(d.area, 0, 30)
+        && text(d.price, 1, 50)
+        && d.status in [
+          'Còn trống', 'Đang thuê',
+          'Đã đủ người', 'Bảo trì'
+        ]
+        && d.maxOccupants is int
+        && d.maxOccupants >= 1
+        && d.maxOccupants <= 20
+        && strings(d.occupants, 20, 150)
+        && d.occupants.size()
+          + (d.tenantName == '' ? 0 : 1) <= d.maxOccupants
+        && text(d.landlordName, 1, 150)
+        && text(d.landlordPhone, 0, 30)
+        && text(d.tenantName, 0, 150)
+        && text(d.tenantPhone, 0, 30)
+        && optionalText(d, 'tenantId', 128)
+        && (
+          d.get('tenantId', null) == null
+          || d.tenantId == ''
+          || uid(d.tenantId)
+        )
+        && images(d.images)
+        && image(d.imageUrl);
+    }
+
+    match /rooms/{roomId} {
+      // Document phòng chứa dữ liệu riêng của người thuê.
+      allow read: if signedIn()
+        && (
+          owner(resource.data.landlordId)
+          || owner(resource.data.get('tenantId', ''))
+        );
+
+      allow create: if landlord()
+        && validRoom(request.resource.data)
+        && owner(request.resource.data.landlordId)
+        && request.resource.data.get('tenantId', '') in ['', null];
+
+      allow update: if landlord()
+        && owner(resource.data.landlordId)
+        && validRoom(request.resource.data)
+        && request.resource.data.landlordId == resource.data.landlordId
+        && request.resource.data.get('id', null)
+          == resource.data.get('id', null);
+
+      allow delete: if landlord()
+        && owner(resource.data.landlordId);
+    }
+
+    // Yêu cầu thuê phòng.
+    function validRental(d) {
+      return d.keys().hasAll([
+          'roomId', 'roomName', 'roomPrice', 'roomLocation',
+          'landlordId', 'landlordName', 'landlordPhone',
+          'tenantId', 'tenantName', 'tenantPhone', 'tenantIdCard',
+          'startDate', 'duration', 'price', 'deposit',
+          'occupants', 'note', 'status', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'roomId', 'roomName', 'roomPrice', 'roomLocation',
+          'landlordId', 'landlordName', 'landlordPhone',
+          'tenantId', 'tenantName', 'tenantPhone', 'tenantIdCard',
+          'startDate', 'duration', 'price', 'deposit',
+          'occupants', 'note', 'status', 'createdAt', 'rejectReason'
+        ])
+        && uid(d.roomId)
+        && uid(d.landlordId)
+        && uid(d.tenantId)
+        && text(d.roomName, 1, 150)
+        && text(d.roomPrice, 1, 50)
+        && text(d.roomLocation, 0, 500)
+        && text(d.landlordName, 1, 150)
+        && text(d.landlordPhone, 0, 30)
+        && text(d.tenantName, 1, 150)
+        && text(d.tenantPhone, 1, 30)
+        && text(d.tenantIdCard, 0, 30)
+        && text(d.startDate, 1, 30)
+        && d.duration in ['6 tháng', '12 tháng', 'Linh hoạt']
+        && text(d.price, 1, 50)
+        && text(d.deposit, 1, 50)
+        && strings(d.occupants, 19, 150)
+        && text(d.note, 0, 3000)
+        && d.status in ['PENDING', 'APPROVED', 'REJECTED']
+        && d.createdAt is timestamp
+        && optionalText(d, 'rejectReason', 1000);
+    }
+
+    match /rental_requests/{requestId} {
+      allow read: if signedIn()
+        && (
+          owner(resource.data.tenantId)
+          || owner(resource.data.landlordId)
+        );
+
+      allow create: if tenant()
+        && validRental(request.resource.data)
+        && owner(request.resource.data.tenantId)
+        && request.resource.data.landlordId != request.auth.uid
+        && request.resource.data.landlordId
+          == roomData(request.resource.data.roomId).landlordId
+        && request.resource.data.roomPrice
+          == roomData(request.resource.data.roomId).price
+        && request.resource.data.price
+          == roomData(request.resource.data.roomId).price
+        && request.resource.data.deposit
+          == roomData(request.resource.data.roomId).price
+        && roomData(request.resource.data.roomId).status
+          in ['Còn trống', 'Đang thuê']
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if landlord()
+        && owner(resource.data.landlordId)
+        && roomOwner(resource.data.roomId)
+        && validRental(request.resource.data)
+        && resource.data.status == 'PENDING'
+        && request.resource.data.status in ['APPROVED', 'REJECTED']
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly(['status', 'rejectReason']);
+
+      allow delete: if tenant()
+        && owner(resource.data.tenantId)
+        && resource.data.status == 'PENDING';
+    }
+
+    // Hóa đơn tiền phòng và điện nước.
+    function validInvoice(d) {
+      return d.keys().hasAll([
+          'roomId', 'roomName', 'landlordId', 'tenantName',
+          'monthYear', 'roomPrice', 'status', 'createdAt',
+          'electricOld', 'electricNew', 'electricPrice',
+          'waterOld', 'waterNew', 'waterPrice'
+        ])
+        && d.keys().hasOnly([
+          'id', 'roomId', 'roomName', 'landlordId',
+          'tenantId', 'tenantName', 'monthYear',
+          'roomPrice', 'status', 'createdAt', 'paidAt',
+          'electricOld', 'electricNew', 'electricPrice',
+          'waterOld', 'waterNew', 'waterPrice',
+          'electricUsage', 'waterUsage',
+          'totalElectric', 'totalWater', 'totalAmount'
+        ])
+        && optionalText(d, 'id', 128)
+        && uid(d.roomId)
+        && uid(d.landlordId)
+        && optionalText(d, 'tenantId', 128)
+        && text(d.roomName, 1, 150)
+        && optionalText(d, 'tenantName', 150)
+        && text(d.monthYear, 1, 30)
+        && numberIn(d.roomPrice, 1000000000)
+        && d.status in ['UNPAID', 'PAID']
+        && (
+          (d.createdAt is int && d.createdAt > 0)
+          || d.createdAt is timestamp
+        )
+        && (
+          !('paidAt' in d)
+          || numberIn(d.paidAt, 4102444800000)
+        )
+        && d.electricOld is int
+        && numberIn(d.electricOld, 1000000000)
+        && d.electricNew is int
+        && numberIn(d.electricNew, 1000000000)
+        && numberIn(d.electricPrice, 1000000)
+        && d.waterOld is int
+        && numberIn(d.waterOld, 1000000000)
+        && d.waterNew is int
+        && numberIn(d.waterNew, 1000000000)
+        && numberIn(d.waterPrice, 1000000)
+        && (
+          !('electricUsage' in d)
+          || d.electricUsage == (
+            d.electricNew >= d.electricOld
+              ? d.electricNew - d.electricOld
+              : 0
+          )
+        )
+        && (
+          !('waterUsage' in d)
+          || d.waterUsage == (
+            d.waterNew >= d.waterOld
+              ? d.waterNew - d.waterOld
+              : 0
+          )
+        )
+        && (
+          !('totalElectric' in d)
+          || d.totalElectric == (
+            d.electricNew >= d.electricOld
+              ? d.electricNew - d.electricOld
+              : 0
+          ) * d.electricPrice
+        )
+        && (
+          !('totalWater' in d)
+          || d.totalWater == (
+            d.waterNew >= d.waterOld
+              ? d.waterNew - d.waterOld
+              : 0
+          ) * d.waterPrice
+        )
+        && (
+          !('totalAmount' in d)
+          || d.totalAmount == d.roomPrice
+            + (
+              d.electricNew >= d.electricOld
+                ? d.electricNew - d.electricOld
+                : 0
+            ) * d.electricPrice
+            + (
+              d.waterNew >= d.waterOld
+                ? d.waterNew - d.waterOld
+                : 0
+            ) * d.waterPrice
+        );
+    }
+
+    function invoiceAudience(d, userId) {
+      return d.get('tenantId', '') == userId;
+    }
+
+    match /invoices/{invoiceId} {
+      allow read: if signedIn()
+        && (
+          owner(resource.data.landlordId)
+          || invoiceAudience(resource.data, request.auth.uid)
+        );
+
+      allow create: if landlord()
+        && validInvoice(request.resource.data)
+        && owner(request.resource.data.landlordId)
+        && roomOwner(request.resource.data.roomId)
+        && request.resource.data.get('tenantId', null)
+          == roomData(request.resource.data.roomId).get('tenantId', null)
+        && recentMillis(request.resource.data.createdAt)
+        && request.resource.data.status == 'UNPAID';
+
+      allow update: if landlord()
+        && owner(resource.data.landlordId)
+        && roomOwner(resource.data.roomId)
+        && validInvoice(request.resource.data)
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'id', 'roomName', 'tenantName', 'monthYear',
+            'roomPrice', 'status', 'paidAt',
+            'electricOld', 'electricNew', 'electricPrice',
+            'waterOld', 'waterNew', 'waterPrice',
+            'electricUsage', 'waterUsage',
+            'totalElectric', 'totalWater', 'totalAmount'
+          ])
+        && request.resource.data.get('id', invoiceId)
+          in [invoiceId, null];
+
+      allow delete: if landlord()
+        && owner(resource.data.landlordId);
+    }
+
+    // Báo cáo và xử lý sự cố.
+    function validIssue(d, issueId) {
+      return d.keys().hasAll([
+          'issueId', 'roomId', 'tenantId', 'landlordId',
+          'type', 'title', 'description', 'imageUrl',
+          'status', 'createdAt', 'landlordNote', 'priority'
+        ])
+        && d.keys().hasOnly([
+          'id', 'issueId', 'roomId', 'tenantId', 'landlordId',
+          'type', 'title', 'description', 'imageUrl',
+          'status', 'createdAt', 'updatedAt',
+          'landlordNote', 'priority'
+        ])
+        && d.issueId == issueId
+        && uid(d.issueId)
+        && (!('id' in d) || d.id == issueId)
+        && uid(d.roomId)
+        && uid(d.tenantId)
+        && uid(d.landlordId)
+        && text(d.type, 1, 100)
+        && text(d.title, 1, 200)
+        && text(d.description, 1, 10000)
+        && image(d.imageUrl)
+        && d.status in ['PENDING', 'PROCESSING', 'DONE']
+        && d.createdAt is timestamp
+        && text(d.landlordNote, 0, 3000)
+        && d.priority in ['KHẨN CẤP', 'CAO', 'TRUNG BÌNH', 'THẤP']
+        && (
+          !('updatedAt' in d)
+          || d.updatedAt is timestamp
+        );
+    }
+
+    match /issues/{issueId} {
+      allow read: if signedIn()
+        && (
+          owner(resource.data.tenantId)
+          || owner(resource.data.landlordId)
+          || roomOwner(resource.data.roomId)
+        );
+
+      allow create: if tenant()
+        && validIssue(request.resource.data, issueId)
+        && owner(request.resource.data.tenantId)
+        && roomTenant(request.resource.data.roomId)
+        && request.resource.data.landlordId
+          == roomData(request.resource.data.roomId).landlordId
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.landlordNote == ''
+        && recentTimestamp(request.resource.data.createdAt);
+
+      allow update: if landlord()
+        && roomOwner(resource.data.roomId)
+        && validIssue(request.resource.data, issueId)
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'status', 'landlordNote', 'priority', 'updatedAt'
+          ])
+        && request.resource.data.status in (
+          resource.data.status == 'DONE'
+            ? ['DONE']
+            : resource.data.status == 'PROCESSING'
+              ? ['PROCESSING', 'DONE']
+              : ['PENDING', 'PROCESSING', 'DONE']
+        )
+        && recentTimestamp(request.resource.data.updatedAt);
+
+      allow delete: if false;
+    }
+
+    // Bảng tin cộng đồng.
+    function validAnnouncement(d, announcementId) {
+      return d.keys().hasAll([
+          'id', 'landlordId', 'landlordName',
+          'title', 'content', 'category', 'targetType',
+          'targetRoomIds', 'targetRoomNames', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'landlordId', 'landlordName',
+          'title', 'content', 'category', 'targetType',
+          'targetRoomIds', 'targetRoomNames', 'createdAt'
+        ])
+        && d.id == announcementId
+        && uid(d.id)
+        && uid(d.landlordId)
+        && text(d.landlordName, 1, 150)
+        && text(d.title, 1, 200)
+        && text(d.content, 1, 10000)
+        && text(d.category, 1, 100)
+        && d.targetType in ['ALL', 'SPECIFIC_ROOMS']
+        && strings(d.targetRoomIds, 5, 128)
+        && strings(d.targetRoomNames, 5, 150)
+        && d.targetRoomIds.size() == d.targetRoomNames.size()
+        && d.targetRoomIds.size() > 0
+        && d.createdAt is int
+        && d.createdAt > 0;
+    }
+
+    function ownsAnnouncementTargets(d) {
+      return ownedRoomAt(d.targetRoomIds, 0)
+        && ownedRoomAt(d.targetRoomIds, 1)
+        && ownedRoomAt(d.targetRoomIds, 2)
+        && ownedRoomAt(d.targetRoomIds, 3)
+        && ownedRoomAt(d.targetRoomIds, 4);
+    }
+
+    function announcementAudience(d, userId) {
+      // ALL vẫn cần danh sách phòng nhận.
+      return roomAudienceAt(d.targetRoomIds, 0, userId)
+        || roomAudienceAt(d.targetRoomIds, 1, userId)
+        || roomAudienceAt(d.targetRoomIds, 2, userId)
+        || roomAudienceAt(d.targetRoomIds, 3, userId)
+        || roomAudienceAt(d.targetRoomIds, 4, userId);
+    }
+
+    match /announcements/{announcementId} {
+      allow read: if signedIn()
+        && (
+          owner(resource.data.landlordId)
+          || announcementAudience(resource.data, request.auth.uid)
+        );
+
+      allow create: if landlord()
+        && validAnnouncement(request.resource.data, announcementId)
+        && owner(request.resource.data.landlordId)
+        && ownsAnnouncementTargets(request.resource.data)
+        && recentMillis(request.resource.data.createdAt);
+
+      allow update: if landlord()
+        && owner(resource.data.landlordId)
+        && validAnnouncement(request.resource.data, announcementId)
+        && ownsAnnouncementTargets(request.resource.data)
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'title', 'content', 'category',
+            'targetType', 'targetRoomIds', 'targetRoomNames'
+          ]);
+
+      allow delete: if landlord()
+        && owner(resource.data.landlordId);
+    }
+
+    // Thông báo cá nhân.
+    function validNotification(d, notificationId) {
+      return d.keys().hasAll([
+          'id', 'receiverId', 'senderId', 'senderName',
+          'type', 'title', 'body', 'referenceId',
+          'extraData', 'createdAt', 'read'
+        ])
+        && d.keys().hasOnly([
+          'id', 'receiverId', 'senderId', 'senderName',
+          'type', 'title', 'body', 'referenceId',
+          'extraData', 'createdAt', 'read', 'roomId'
+        ])
+        && d.id == notificationId
+        && uid(d.id)
+        && uid(d.receiverId)
+        && uid(d.senderId)
+        && text(d.senderName, 1, 150)
+        && text(d.title, 1, 250)
+        && text(d.body, 0, 4000)
+        && uid(d.referenceId)
+        && text(d.extraData, 0, 2000)
+        && d.createdAt is int
+        && d.createdAt > 0
+        && d.read is bool
+        && optionalText(d, 'roomId', 128)
+        && d.type in [
+          'ISSUE_NEW',
+          'ISSUE_UPDATE',
+          'INVOICE_NEW',
+          'INVOICE_REMINDER',
+          'ANNOUNCEMENT'
+        ];
+    }
+
+    function issueNotification(d) {
+      let issue = get(
+        /databases/$(database)/documents/issues/$(d.referenceId)
+      ).data;
+
+      return (
+          d.type == 'ISSUE_NEW'
+          && issue.tenantId == request.auth.uid
+          && issue.landlordId == d.receiverId
+        )
+        || (
+          d.type == 'ISSUE_UPDATE'
+          && issue.landlordId == request.auth.uid
+          && issue.tenantId == d.receiverId
+        );
+    }
+
+    function invoiceNotification(d) {
+      let invoice = get(
+        /databases/$(database)/documents/invoices/$(d.referenceId)
+      ).data;
+
+      return invoice.landlordId == request.auth.uid
+        && invoiceAudience(invoice, d.receiverId);
+    }
+
+    function announcementNotification(d) {
+      let announcement = get(
+        /databases/$(database)/documents/announcements/$(d.referenceId)
+      ).data;
+
+      return uid(d.roomId)
+        && roomOwner(d.roomId)
+        && roomData(d.roomId).get('tenantId', '') == d.receiverId
+        && announcement.landlordId == request.auth.uid
+        && (
+          announcement.targetType == 'ALL'
+          || d.roomId in announcement.targetRoomIds
+        );
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if owner(resource.data.receiverId);
+
+      allow create: if signedIn()
+        && validNotification(request.resource.data, notificationId)
+        && owner(request.resource.data.senderId)
+        && request.resource.data.read == false
+        && recentMillis(request.resource.data.createdAt)
+        && (
+          (
+            request.resource.data.type in ['ISSUE_NEW', 'ISSUE_UPDATE']
+            && issueNotification(request.resource.data)
+          )
+          ||
+          (
+            request.resource.data.type in ['INVOICE_NEW', 'INVOICE_REMINDER']
+            && invoiceNotification(request.resource.data)
+          )
+          ||
+          (
+            request.resource.data.type == 'ANNOUNCEMENT'
+            && announcementNotification(request.resource.data)
+          )
+        );
+
+      allow update: if owner(resource.data.receiverId)
+        && validNotification(request.resource.data, notificationId)
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly(['read']);
+
+      allow delete: if owner(resource.data.receiverId);
+    }
+  }
+}

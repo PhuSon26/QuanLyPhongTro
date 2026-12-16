@@ -1,0 +1,118 @@
+RENTHUB — PHẠM VI VÀ TƯƠNG THÍCH FIRESTORE RULES
+================================================
+
+Đây là bộ rules mẫu cho 7 collection trong code Java hiện tại:
+users, rooms, rental_requests, invoices, issues, announcements, notifications.
+Chưa triển khai lên Firebase. Database mục tiêu là (default) dùng Native API theo
+ảnh Firebase Console và FirebaseFirestore.getInstance(). CLI chưa đăng nhập nên
+chưa xác minh được Standard/Enterprise; các điều kiện rules này dùng Native API.
+
+Các quyết định về dữ liệu và quyền
+----------------------------------
+- LANDLORD/TENANT là hai loại tài khoản người dùng được phép tự đăng ký.
+  LANDLORD không phải admin; chỉ quản lý phòng/tài nguyên thuộc chính UID đó.
+  Không có tài khoản nào được quyền đọc toàn bộ hồ sơ, hóa đơn hay yêu cầu thuê.
+- users chỉ chủ tài khoản đọc; không cho liệt kê danh bạ, thay UID/role/email/createdAt.
+  Đăng ký phải có đủ uid/fullName/email/phone/role/createdAt. createdAt là serverTimestamp.
+- rooms chứa tenantName/tenantPhone/occupants nên chỉ chủ trọ và người đang ở đọc.
+  Chủ trọ được chỉnh thông tin và gán người thuê trên phòng của mình.
+  Thông tin đăng ký thuê vẫn lưu trong rental_requests, không cho tự duyệt.
+- rental_requests chỉ hai bên đọc. Người thuê tạo PENDING bằng serverTimestamp;
+  chủ trọ đúng phòng duyệt APPROVED/REJECTED một lần. Không sửa nội dung khi duyệt.
+- invoices bắt buộc có roomId của phòng thuộc chủ trọ. Người thuê chỉ đọc hóa đơn
+  có tenantId bằng UID của mình; không suy ra quyền từ tên trùng hoặc người ở mới.
+  Chủ trọ đặt PAID/UNPAID; tenantId, roomId, landlordId và createdAt không đổi.
+  Số tiền của hóa đơn do chủ trọ nhập, không cố định theo giá niêm yết của phòng.
+  createdAt của hóa đơn là epoch milliseconds, đúng model Java.
+- issues do người đang ở phòng tạo. Chủ phòng đổi trạng thái/ghi chú/ưu tiên.
+  Cho PENDING -> PROCESSING hoặc DONE, PROCESSING -> DONE; DONE không mở lại.
+  Cập nhật ghi chú mà không đổi trạng thái vẫn hợp lệ. updatedAt là timestamp mới.
+- announcements: Cả ALL và SPECIFIC_ROOMS đều giới hạn đúng người đang ở các
+  phòng nhận và tác giả; ALL không có nghĩa là mở công khai cho mọi tài khoản.
+  targetRoomIds/targetRoomNames phải chứa 1 đến 5 phòng nhận, kể cả khi chọn ALL.
+  Chỉ chọn phòng của tác giả; hơn 5 phòng phải chia bài hoặc chuyển sang backend
+  tạo dữ liệu người nhận. Giới hạn này tránh vượt số lượt tra cứu trong rules.
+- notifications chỉ người nhận đọc, đánh dấu read hoặc xóa. Người gửi phải đúng
+  UID đang đăng nhập và có quan hệ với issue/invoice/announcement được tham chiếu.
+  Không cho client tạo SYSTEM. Thông báo ANNOUNCEMENT cần thêm roomId để xác minh
+  người nhận thực sự đang ở phòng do người gửi quản lý.
+- Ảnh chấp nhận https:// hoặc content:// và giới hạn 2048 ký tự; content URI của
+  máy gửi không phải ảnh dùng chung giữa thiết bị. Firebase Storage có rules riêng.
+- Mọi mảng tối đa 20 phần tử (người ở cùng yêu cầu thuê tối đa 19), giới hạn tên
+  150, nội dung bài/sự cố 10000, ghi chú 3000 ký tự. Dữ liệu cũ sai schema bị từ chối
+  khi cập nhật; cần kiểm tra/migrate bằng Console hoặc công cụ quản trị đáng tin cậy.
+- Không cấp quyền cho collection lạ hoặc subcollection.
+
+Những truy vấn hiện tại không thể giữ nguyên khi dùng phân quyền
+---------------------------------------------------------------
+Firestore Rules không lọc kết quả sau truy vấn. Tải mọi document rồi lọc trên
+Android vẫn bị từ chối ngay ở máy chủ, kể cả khi UI không hiển thị dữ liệu của người khác.
+
+1. LoginActivity.loginWithPhone:
+   users.whereEqualTo(phone, ...) trước đăng nhập bị từ chối vì có thể dò email/SĐT.
+   Dùng email/password như hiện tại, hoặc đổi sang Firebase Phone Auth/tra cứu backend.
+   Không mở quyền đọc công khai users để giữ luồng này.
+
+2. TenantHomeActivity.loadAvailableRoomsFromFirebase và SettingsActivity đọc rooms.get():
+   Cần tách thông tin niêm yết sang collection room_listings không chứa tenantName,
+   tenantPhone hoặc occupants, rồi đổi màn tìm phòng sang collection đó.
+   Collection room_listings chưa được cấp quyền trong bộ 7 collection này.
+   Không thể mở toàn bộ document rooms mà chỉ giấu một vài trường riêng tư.
+
+3. LandlordHomeActivity.loadPendingRentalRequests:
+   Thêm whereEqualTo("landlordId", uid) trước bộ lọc status PENDING.
+   Không truy vấn toàn bộ yêu cầu của mọi chủ trọ.
+
+4. TenantHomeActivity (cả truy vấn roomId và tenantName), CommunityActivity và
+   SettingsActivity khi đọc invoices:
+   Dùng whereEqualTo("tenantId", uid) cho người thuê,
+   whereEqualTo("landlordId", uid) cho chủ trọ.
+   Mỗi hóa đơn cần tenantId chính xác. Không dùng tên/email/tên phòng để cấp quyền.
+   Hóa đơn gõ tên phòng tự do, không có roomId thật, sẽ bị từ chối khi tạo.
+   Truy vấn compound có thể cần tạo index theo liên kết mà Firebase trả về.
+
+5. IssueListActivity:
+   Dùng whereEqualTo("landlordId", uid) cho chủ trọ, thay fallback nghe mọi issues;
+   người thuê giữ whereEqualTo("tenantId", uid).
+   Điều này cũng tránh vượt giới hạn tra cứu khi chủ trọ quản lý nhiều phòng.
+
+6. CommunityActivity và CreateAnnouncementActivity:
+   Chủ trọ dùng whereEqualTo("landlordId", uid).
+   Khi đăng ALL, phải điền targetRoomIds/targetRoomNames bằng các phòng nhận;
+   code hiện tại đang ghi mảng rỗng nên cần sửa. Bài cũ có mảng rỗng cần migrate.
+   Người thuê đọc document bản tin theo referenceId của thông báo đã nhận.
+   Không truy vấn toàn collection hoặc chỉ lọc targetType ALL: không đủ chứng minh
+   người nhận. Nếu cần một truy vấn feed, đổi schema thành inbox theo UID hoặc
+   recipientIds được backend xác minh và cập nhật rules tương ứng.
+
+7. NotificationHelper:
+   Bỏ fallback đọc toàn bộ users để gửi tới mọi chủ trọ/người thuê, hoặc tìm người
+   nhận theo fullName. Dùng UID chính xác trên phòng/hóa đơn/sự cố.
+   ANNOUNCEMENT phải bổ sung roomId khi ghi notification cho từng người nhận.
+   IssueDetailActivity đọc users/{tenantId} khác UID hiện tại bị từ chối;
+   dùng tenantName/tenantPhone đã có trong phòng thuộc chủ trọ hoặc dữ liệu giao dịch.
+
+8. EditProfileActivity:
+   Fallback tạo hồ sơ chỉ có fullName/phone/avatarUrl không đủ schema đăng ký.
+   Tài khoản Auth từng tạo thành công nhưng ghi Firestore thất bại cần bổ sung
+   hồ sơ từ Firebase Console, đúng UID, vai trò và email. Không tự chọn role mặc định.
+
+Các thay đổi Java nêu trên CHƯA được thực hiện trong lần cung cấp rules này.
+Chỉ dán rules không làm toàn bộ truy vấn cũ hoạt động. Không dùng quy tắc
+allow read, write: if request.auth != null cho tất cả dữ liệu để che vấn đề.
+
+Cách sử dụng
+-----------
+Mở firestore.rules ở thư mục gốc, sao chép toàn bộ vào Firestore > Rules của
+database (default). Rà các điều kiện tương thích ở trên trước khi Publish.
+Không thay Firebase Storage Rules bằng nội dung file này.
+Không cần đổi google-services.json để xử lý lỗi hết hạn Test mode.
+
+Kiểm thử cục bộ
+--------------
+npx -y firebase-tools@latest emulators:exec --project demo-renthub-rules --config firebase.emulator.json --only firestore "node firebase-tests/rules.test.mjs"
+
+Bộ kiểm thử chỉ gọi 127.0.0.1/localhost và project demo, không ghi dữ liệu thật.
+Đây là bộ rules mẫu có kiểm thử cục bộ, không phải cam kết an toàn tuyệt đối.
+Cần rà lại schema thực tế, dữ liệu cũ, và các luồng Android sau khi sửa truy vấn
+trước khi phát hành rộng rãi.

@@ -104,5 +104,9 @@
         <activity
             android:name=".ui.notification.NotificationActivity"
             android:exported="false" />
+        <activity
+            android:name=".ui.chat.ChatActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

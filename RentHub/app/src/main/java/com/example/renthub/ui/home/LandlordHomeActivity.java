@@ -31,8 +31,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-public class LandlordHomeActivity extends AppCompatActivity {
+import com.example.renthub.ui.chat.ChatActivity;
+import com.example.renthub.ui.chat.ChatRepository;
+import com.google.firebase.firestore.ListenerRegistration;
 
+public class LandlordHomeActivity extends AppCompatActivity {
+    private final ChatRepository chatRepository = new ChatRepository();
+    private ListenerRegistration unreadChatListener;
+    private View badgeHomeChatDot;
     private TextView tvGreeting;
     private MaterialButton btnHomeViewRooms;
     private ImageButton btnHomeNotification;
@@ -171,6 +177,12 @@ public class LandlordHomeActivity extends AppCompatActivity {
                 }
             });
             rvLandlordRequests.setAdapter(landlordRequestAdapter);
+            badgeHomeChatDot = findViewById(R.id.badgeHomeChatDot);
+
+            findViewById(R.id.btnHomeChat).setOnClickListener(v -> {
+                startActivity(new Intent(this, ChatActivity.class));
+            });
+
         }
 
         // Ánh xạ CardView đại diện cho từng thẻ phòng
@@ -450,5 +462,48 @@ public class LandlordHomeActivity extends AppCompatActivity {
                 tvStatus.setTextColor(Color.parseColor("#148369"));
             }
         }
+    }
+    @Override
+    protected void onStart() {
+        super.onStart();
+
+        com.google.firebase.auth.FirebaseUser user =
+                FirebaseAuth.getInstance().getCurrentUser();
+
+        if (user == null) return;
+
+        if (unreadChatListener != null) {
+            unreadChatListener.remove();
+        }
+
+        unreadChatListener = chatRepository.watchUnread(
+                user.getUid(),
+                (snapshot, error) -> {
+                    if (error != null) {
+                        android.util.Log.e(
+                                "RentHubHome",
+                                "Lỗi theo dõi tin nhắn chưa đọc",
+                                error
+                        );
+                        return;
+                    }
+
+                    if (badgeHomeChatDot != null && snapshot != null) {
+                        badgeHomeChatDot.setVisibility(
+                                snapshot.isEmpty() ? View.GONE : View.VISIBLE
+                        );
+                    }
+                }
+        );
+    }
+
+    @Override
+    protected void onStop() {
+        if (unreadChatListener != null) {
+            unreadChatListener.remove();
+            unreadChatListener = null;
+        }
+
+        super.onStop();
     }
 }

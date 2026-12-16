@@ -690,6 +690,48 @@
         </LinearLayout>
 
         <!-- 5. CÀI ĐẶT -->
+        <!-- Tin nhắn nằm cùng hàng với các mục điều hướng -->
+        <LinearLayout
+            android:id="@+id/btnHomeChat"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:clickable="true"
+            android:focusable="true"
+            android:foreground="?attr/selectableItemBackground"
+            android:contentDescription="Mở tin nhắn">
+
+            <FrameLayout
+                android:layout_width="32dp"
+                android:layout_height="24dp">
+
+                <ImageView
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/rh_ic_chat"
+                    app:tint="#718096" />
+
+                <View
+                    android:id="@+id/badgeHomeChatDot"
+                    android:layout_width="8dp"
+                    android:layout_height="8dp"
+                    android:layout_gravity="top|end"
+                    android:background="@drawable/badge_dot"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Tin nhắn"
+                android:textColor="#718096"
+                android:textSize="11sp"
+                android:maxLines="1" />
+        </LinearLayout>
         <LinearLayout
             android:id="@+id/btnNavSettings"
             android:layout_width="0dp"

@@ -13,3 +13,7 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Nhật ký kiểm thử Firebase cục bộ
+firebase-debug.log*
+firestore-debug.log*

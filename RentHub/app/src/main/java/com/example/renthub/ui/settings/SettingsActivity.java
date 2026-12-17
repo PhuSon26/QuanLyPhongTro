@@ -15,6 +15,8 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.bumptech.glide.Glide;
 import com.example.renthub.R;
+import com.example.renthub.ui.chat.ChatActivity;
+import com.example.renthub.ui.chat.ChatRepository;
 import com.example.renthub.ui.auth.EditProfileActivity;
 import com.example.renthub.ui.auth.LoginActivity;
 import com.example.renthub.ui.invoice.Invoice;
@@ -26,6 +28,7 @@ import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.ListenerRegistration;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -39,6 +42,9 @@ public class SettingsActivity extends AppCompatActivity {
 
     private FirebaseAuth mAuth;
     private FirebaseFirestore db;
+    private final ChatRepository chatRepository = new ChatRepository();
+    private ListenerRegistration chatBadgeListener;
+    private View badgeHomeChatDot;
     private SharedPreferences prefs;
     private String currentRole = "";
 
@@ -58,6 +64,49 @@ public class SettingsActivity extends AppCompatActivity {
         loadUserProfile();
         setupPushNotificationSwitch();
         setupListeners();
+        setupChatNavigation();
+    }
+
+    private void setupChatNavigation() {
+        badgeHomeChatDot = findViewById(R.id.badgeHomeChatDot);
+        findViewById(R.id.btnHomeChat).setOnClickListener(v ->
+                startActivity(new Intent(this, ChatActivity.class)));
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (badgeHomeChatDot == null) return;
+
+        if (chatBadgeListener != null) {
+            chatBadgeListener.remove();
+            chatBadgeListener = null;
+        }
+
+        badgeHomeChatDot.setVisibility(View.GONE);
+        FirebaseUser user = mAuth.getCurrentUser();
+        if (user == null) return;
+
+        // Chỉ theo dõi tin chưa đọc trong lúc màn hình đang hiển thị.
+        chatBadgeListener = chatRepository.watchUnread(user.getUid(), (snapshot, error) -> {
+            if (error != null) {
+                android.util.Log.e("RentHubChatBadge", "Lỗi theo dõi tin nhắn chưa đọc", error);
+                return;
+            }
+
+            if (snapshot != null) {
+                badgeHomeChatDot.setVisibility(snapshot.isEmpty() ? View.GONE : View.VISIBLE);
+            }
+        });
+    }
+
+    @Override
+    protected void onStop() {
+        if (chatBadgeListener != null) {
+            chatBadgeListener.remove();
+            chatBadgeListener = null;
+        }
+        super.onStop();
     }
 
     @Override

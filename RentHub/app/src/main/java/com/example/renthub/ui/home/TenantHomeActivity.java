@@ -344,6 +344,7 @@ public class TenantHomeActivity extends AppCompatActivity {
 
         if (myRentedRoom != null && myRentedRoom.getId() != null) {
             db.collection("invoices")
+                    .whereEqualTo("tenantId", currentUserId)
                     .whereEqualTo("roomId", myRentedRoom.getId())
                     .get()
                     .addOnSuccessListener(querySnapshot -> {
@@ -366,7 +367,7 @@ public class TenantHomeActivity extends AppCompatActivity {
                 String tenantName = userDoc.getString("fullName");
                 if (tenantName != null && !tenantName.isEmpty()) {
                     db.collection("invoices")
-                            .whereEqualTo("tenantName", tenantName)
+                            .whereEqualTo("tenantId", currentUserId)
                             .get()
                             .addOnSuccessListener(querySnapshot -> {
                                 if (!querySnapshot.isEmpty()) {

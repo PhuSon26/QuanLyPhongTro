@@ -509,7 +509,7 @@ public class TenantHomeActivity extends AppCompatActivity {
                         tvEmptyAvailableRooms.setVisibility(availableRoomList.isEmpty() ? View.VISIBLE : View.GONE);
                     }
                 })
-                .addOnFailureListener(e -> Toast.makeText(this, "Lỗi tải danh sách phòng: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                .addOnFailureListener(e -> {});
     }
 
     private void setText(int id, String text) {

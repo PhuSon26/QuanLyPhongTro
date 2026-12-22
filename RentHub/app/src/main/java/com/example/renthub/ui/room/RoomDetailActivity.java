@@ -1,6 +1,7 @@
 package com.example.renthub.ui.room;
 
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -14,6 +15,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager2.widget.ViewPager2;
@@ -24,16 +26,20 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public class RoomDetailActivity extends AppCompatActivity {
 
     public static final String EXTRA_ROOM = "EXTRA_ROOM";
 
     private ImageButton btnBack, btnCallTenant, btnCallLandlord;
-    private MaterialButton btnEditRoomBottom, btnRentRoomBottom;
+    private MaterialButton btnEditRoomBottom, btnRentRoomBottom, btnCancelRentRoom;
     private TextView tvDetailRoomName, tvDetailLocation, tvDetailStatus, tvDetailPrice, tvDetailArea, tvDetailOccupancy;
     private TextView tvDetailLandlordName, tvDetailLandlordPhone;
     private TextView tvDetailTenantName, tvDetailTenantPhone, tvImageCounter, tvOccupantsTitle;
@@ -58,6 +64,7 @@ public class RoomDetailActivity extends AppCompatActivity {
         btnBack = findViewById(R.id.btnBack);
         btnEditRoomBottom = findViewById(R.id.btnEditRoomBottom);
         btnRentRoomBottom = findViewById(R.id.btnRentRoomBottom);
+        btnCancelRentRoom = findViewById(R.id.btnCancelRentRoom);
         btnCallTenant = findViewById(R.id.btnCallTenant);
         btnCallLandlord = findViewById(R.id.btnCallLandlord);
 
@@ -127,12 +134,10 @@ public class RoomDetailActivity extends AppCompatActivity {
         if (!price.contains("đ")) price += "đ/tháng";
         tvDetailPrice.setText(price);
 
-        // HIỂN THỊ TỈ LỆ SỐ NGƯỜI Ở
         int currentCount = currentRoom.getCurrentOccupantCount();
         int maxCount = currentRoom.getMaxOccupants();
         tvDetailOccupancy.setText(currentCount + "/" + maxCount + " người");
 
-        // HIỂN THỊ TRẠNG THÁI PHÒNG (BAO GỒM NẾU ĐÃ ĐỦ NGƯỜI)
         String status = currentRoom.getStatus() != null ? currentRoom.getStatus() : "Còn trống";
         String statusLower = status.toLowerCase();
 
@@ -154,7 +159,6 @@ public class RoomDetailActivity extends AppCompatActivity {
             cardStatusBadge.setCardBackgroundColor(Color.parseColor("#E3F5ED"));
         }
 
-        // THÔNG TIN CHỦ TRỌ
         if (currentRoom.getLandlordName() != null && !currentRoom.getLandlordName().trim().isEmpty()) {
             tvDetailLandlordName.setText(currentRoom.getLandlordName());
         } else {
@@ -167,7 +171,6 @@ public class RoomDetailActivity extends AppCompatActivity {
             tvDetailLandlordPhone.setText("---");
         }
 
-        // THÔNG TIN NGƯỜI THUÊ CHÍNH
         if (currentRoom.getTenantName() != null && !currentRoom.getTenantName().trim().isEmpty()) {
             tvDetailTenantName.setText(currentRoom.getTenantName());
         } else {
@@ -180,7 +183,6 @@ public class RoomDetailActivity extends AppCompatActivity {
             tvDetailTenantPhone.setText("---");
         }
 
-        // HIỂN THỊ DANH SÁCH NGƯỜI Ở CÙNG
         if (containerDetailOccupants != null && tvOccupantsTitle != null) {
             containerDetailOccupants.removeAllViews();
             List<String> occupants = currentRoom.getOccupants();
@@ -212,6 +214,10 @@ public class RoomDetailActivity extends AppCompatActivity {
 
         if (btnRentRoomBottom != null) {
             btnRentRoomBottom.setOnClickListener(v -> openRentBottomSheet());
+        }
+
+        if (btnCancelRentRoom != null) {
+            btnCancelRentRoom.setOnClickListener(v -> confirmCancelRent());
         }
 
         btnCallLandlord.setOnClickListener(v -> {
@@ -246,11 +252,113 @@ public class RoomDetailActivity extends AppCompatActivity {
         dialog.show(getSupportFragmentManager(), "RentRoomBottomSheetDialog");
     }
 
+    private void confirmCancelRent() {
+        if (currentRoom == null || currentRoom.getId() == null) return;
+
+        new AlertDialog.Builder(this)
+                .setTitle("Hủy thuê phòng")
+                .setMessage("Bạn có chắc chắn muốn hủy thuê " + currentRoom.getName() + " không?\nSau khi hủy, phòng sẽ chuyển về 'Còn trống', hóa đơn liên quan sẽ bị hủy và bạn sẽ không còn nhận thông báo/nhắn tin với chủ trọ cũ.")
+                .setPositiveButton("Đồng ý hủy", (dialog, which) -> executeCancelRent())
+                .setNegativeButton("Không", null)
+                .show();
+    }
+
+    private void executeCancelRent() {
+        FirebaseUser currentUser = FirebaseAuth.getInstance().getCurrentUser();
+        if (currentUser == null || currentRoom == null || currentRoom.getId() == null) return;
+
+        FirebaseFirestore db = FirebaseFirestore.getInstance();
+        String roomId = currentRoom.getId();
+        String tenantUid = currentUser.getUid();
+
+        Map<String, Object> roomUpdates = new HashMap<>();
+        roomUpdates.put("status", "Còn trống");
+        roomUpdates.put("tenantId", "");
+        roomUpdates.put("tenantName", "");
+        roomUpdates.put("tenantPhone", "");
+        roomUpdates.put("occupants", new ArrayList<String>());
+
+        db.collection("rooms").document(roomId)
+                .update(roomUpdates)
+                .addOnSuccessListener(aVoid -> {
+                    db.collection("rental_requests")
+                            .whereEqualTo("roomId", roomId)
+                            .whereEqualTo("tenantId", tenantUid)
+                            .whereEqualTo("status", "APPROVED")
+                            .get()
+                            .addOnSuccessListener(querySnapshot -> {
+                                for (DocumentSnapshot doc : querySnapshot) {
+                                    db.collection("rental_requests").document(doc.getId())
+                                            .update("status", "CANCELLED");
+                                }
+                            });
+
+                    db.collection("invoices")
+                            .whereEqualTo("roomId", roomId)
+                            .get()
+                            .addOnSuccessListener(invoiceSnapshot -> {
+                                for (DocumentSnapshot doc : invoiceSnapshot) {
+                                    db.collection("invoices").document(doc.getId())
+                                            .update("status", "CANCELLED");
+                                }
+                            });
+
+                    Toast.makeText(this, "Đã hủy thuê phòng và hóa đơn liên quan thành công!", Toast.LENGTH_LONG).show();
+                    finish();
+                })
+                .addOnFailureListener(e ->
+                        Toast.makeText(this, "Lỗi khi hủy phòng: " + e.getMessage(), Toast.LENGTH_SHORT).show()
+                );
+    }
+
+    private void confirmCancelPendingRequest(String tenantUid) {
+        if (currentRoom == null || currentRoom.getId() == null) return;
+
+        new AlertDialog.Builder(this)
+                .setTitle("Hủy yêu cầu thuê phòng")
+                .setMessage("Bạn có chắc muốn hủy yêu cầu thuê " + currentRoom.getName() + " không?")
+                .setPositiveButton("Đồng ý hủy", (dialog, which) -> executeCancelPendingRequest(tenantUid))
+                .setNegativeButton("Không", null)
+                .show();
+    }
+
+    private void executeCancelPendingRequest(String tenantUid) {
+        if (currentRoom == null || currentRoom.getId() == null) return;
+
+        btnRentRoomBottom.setEnabled(false);
+        FirebaseFirestore db = FirebaseFirestore.getInstance();
+
+        db.collection("rental_requests")
+                .whereEqualTo("roomId", currentRoom.getId())
+                .whereEqualTo("tenantId", tenantUid)
+                .whereEqualTo("status", "PENDING")
+                .get()
+                .addOnSuccessListener(querySnapshot -> {
+                    if (querySnapshot.isEmpty()) {
+                        Toast.makeText(this, "Không tìm thấy yêu cầu đang chờ duyệt!", Toast.LENGTH_SHORT).show();
+                        checkPendingRentalRequest(tenantUid);
+                        return;
+                    }
+
+                    for (DocumentSnapshot doc : querySnapshot.getDocuments()) {
+                        doc.getReference().delete();
+                    }
+
+                    Toast.makeText(this, "Đã hủy yêu cầu thuê phòng!", Toast.LENGTH_SHORT).show();
+                    checkPendingRentalRequest(tenantUid);
+                })
+                .addOnFailureListener(e -> {
+                    btnRentRoomBottom.setEnabled(true);
+                    Toast.makeText(this, "Lỗi hủy yêu cầu: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+    }
+
     private void checkUserRoleAndConfigureButtons() {
         FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
         if (user == null) {
             btnEditRoomBottom.setVisibility(View.GONE);
             btnRentRoomBottom.setVisibility(View.VISIBLE);
+            if (btnCancelRentRoom != null) btnCancelRentRoom.setVisibility(View.GONE);
             return;
         }
 
@@ -264,28 +372,39 @@ public class RoomDetailActivity extends AppCompatActivity {
 
                     String status = currentRoom != null && currentRoom.getStatus() != null ? currentRoom.getStatus().toLowerCase() : "";
                     boolean isRented = status.contains("thuê") || status.contains("occupied") || (currentRoom != null && currentRoom.isFull());
+                    boolean isMyRoom = currentRoom != null && user.getUid().equals(currentRoom.getTenantId());
 
                     if (isLandlord) {
                         btnEditRoomBottom.setVisibility(View.VISIBLE);
                         btnRentRoomBottom.setVisibility(View.GONE);
+                        if (btnCancelRentRoom != null) btnCancelRentRoom.setVisibility(View.GONE);
                     } else {
                         btnEditRoomBottom.setVisibility(View.GONE);
-                        if (!isRented) {
+                        if (isMyRoom) {
+                            btnRentRoomBottom.setVisibility(View.GONE);
+                            if (btnCancelRentRoom != null) btnCancelRentRoom.setVisibility(View.VISIBLE);
+                        } else if (!isRented) {
+                            if (btnCancelRentRoom != null) btnCancelRentRoom.setVisibility(View.GONE);
                             checkPendingRentalRequest(user.getUid());
                         } else {
                             btnRentRoomBottom.setVisibility(View.GONE);
+                            if (btnCancelRentRoom != null) btnCancelRentRoom.setVisibility(View.GONE);
                         }
                     }
                 })
                 .addOnFailureListener(e -> {
                     btnEditRoomBottom.setVisibility(View.GONE);
                     btnRentRoomBottom.setVisibility(View.VISIBLE);
+                    if (btnCancelRentRoom != null) btnCancelRentRoom.setVisibility(View.GONE);
                 });
     }
 
     private void checkPendingRentalRequest(String tenantUid) {
         if (currentRoom == null || currentRoom.getId() == null) {
             btnRentRoomBottom.setText("Gửi yêu cầu thuê phòng");
+            btnRentRoomBottom.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#148369")));
+            btnRentRoomBottom.setEnabled(true);
+            btnRentRoomBottom.setOnClickListener(v -> openRentBottomSheet());
             btnRentRoomBottom.setVisibility(View.VISIBLE);
             return;
         }
@@ -297,19 +416,24 @@ public class RoomDetailActivity extends AppCompatActivity {
                 .get()
                 .addOnSuccessListener(querySnapshot -> {
                     if (!querySnapshot.isEmpty()) {
-                        btnRentRoomBottom.setText("⏳ Đã gửi yêu cầu (Đang chờ duyệt)");
-                        btnRentRoomBottom.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#D97706")));
-                        btnRentRoomBottom.setEnabled(false);
+                        btnRentRoomBottom.setText("⏳ Hủy yêu cầu (Đang chờ duyệt)");
+                        btnRentRoomBottom.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#D97706")));
+                        btnRentRoomBottom.setEnabled(true);
+                        btnRentRoomBottom.setOnClickListener(v -> confirmCancelPendingRequest(tenantUid));
                         btnRentRoomBottom.setVisibility(View.VISIBLE);
                     } else {
                         btnRentRoomBottom.setText("Gửi yêu cầu thuê phòng");
-                        btnRentRoomBottom.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#148369")));
+                        btnRentRoomBottom.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#148369")));
                         btnRentRoomBottom.setEnabled(true);
+                        btnRentRoomBottom.setOnClickListener(v -> openRentBottomSheet());
                         btnRentRoomBottom.setVisibility(View.VISIBLE);
                     }
                 })
                 .addOnFailureListener(e -> {
                     btnRentRoomBottom.setText("Gửi yêu cầu thuê phòng");
+                    btnRentRoomBottom.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#148369")));
+                    btnRentRoomBottom.setEnabled(true);
+                    btnRentRoomBottom.setOnClickListener(v -> openRentBottomSheet());
                     btnRentRoomBottom.setVisibility(View.VISIBLE);
                 });
     }

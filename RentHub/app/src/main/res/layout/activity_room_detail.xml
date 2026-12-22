@@ -515,6 +515,24 @@
                     app:iconGravity="textStart"
                     app:iconTint="#FFFFFF" />
 
+                <!-- NÚT HỦY THUÊ PHÒNG (DÀNH CHO NGƯỜI ĐANG THUÊ PHÒNG NÀY) -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnCancelRentRoom"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:layout_marginTop="16dp"
+                    android:layout_marginBottom="8dp"
+                    android:text="Hủy thuê phòng này"
+                    android:textAllCaps="false"
+                    android:textColor="#DC2626"
+                    android:textSize="15sp"
+                    android:textStyle="bold"
+                    android:visibility="gone"
+                    app:cornerRadius="14dp"
+                    app:strokeColor="#DC2626"
+                    app:strokeWidth="1.5dp" />
+
                 <!-- NÚT CHỈNH SỬA (DÀNH CHO CHỦ TRỌ) -->
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnEditRoomBottom"

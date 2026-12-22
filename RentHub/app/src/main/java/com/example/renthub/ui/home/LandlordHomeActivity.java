@@ -14,8 +14,9 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.renthub.R;
+import com.example.renthub.ui.chat.ChatActivity;
+import com.example.renthub.ui.chat.ChatRepository;
 import com.example.renthub.ui.invoice.InvoiceListActivity;
-import com.example.renthub.ui.issue.IssueListActivity;
 import com.example.renthub.ui.room.LandlordRequestAdapter;
 import com.example.renthub.ui.room.LandlordRoomListActivity;
 import com.example.renthub.ui.room.RentalRequest;
@@ -24,16 +25,13 @@ import com.google.android.material.button.MaterialButton;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.ListenerRegistration;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-
-import com.example.renthub.ui.chat.ChatActivity;
-import com.example.renthub.ui.chat.ChatRepository;
-import com.google.firebase.firestore.ListenerRegistration;
 
 public class LandlordHomeActivity extends AppCompatActivity {
     private final ChatRepository chatRepository = new ChatRepository();
@@ -61,7 +59,7 @@ public class LandlordHomeActivity extends AppCompatActivity {
 
     private FirebaseFirestore db;
     private FirebaseAuth mAuth;
-    private com.google.firebase.firestore.ListenerRegistration notificationListener;
+    private ListenerRegistration notificationListener;
     private boolean isFirstNotifLoad = true;
 
     @Override
@@ -177,12 +175,12 @@ public class LandlordHomeActivity extends AppCompatActivity {
                 }
             });
             rvLandlordRequests.setAdapter(landlordRequestAdapter);
-            badgeHomeChatDot = findViewById(R.id.badgeHomeChatDot);
+        }
 
-            findViewById(R.id.btnHomeChat).setOnClickListener(v -> {
-                startActivity(new Intent(this, ChatActivity.class));
-            });
-
+        badgeHomeChatDot = findViewById(R.id.badgeHomeChatDot);
+        View btnHomeChat = findViewById(R.id.btnHomeChat);
+        if (btnHomeChat != null) {
+            btnHomeChat.setOnClickListener(v -> startActivity(new Intent(this, ChatActivity.class)));
         }
 
         // Ánh xạ CardView đại diện cho từng thẻ phòng
@@ -222,6 +220,7 @@ public class LandlordHomeActivity extends AppCompatActivity {
                 startActivity(intent);
             });
         }
+
         View btnNavInvoice = findViewById(R.id.btnNavInvoice);
         if (btnNavInvoice != null) {
             btnNavInvoice.setOnClickListener(v -> {
@@ -229,6 +228,7 @@ public class LandlordHomeActivity extends AppCompatActivity {
                 startActivity(intent);
             });
         }
+
         View btnNavIssues = findViewById(R.id.btnNavIssue);
         if (btnNavIssues != null) {
             btnNavIssues.setOnClickListener(v -> {
@@ -254,7 +254,6 @@ public class LandlordHomeActivity extends AppCompatActivity {
                 startActivity(intent);
             });
         }
-
     }
 
     private void loadDashboardData() {
@@ -305,6 +304,7 @@ public class LandlordHomeActivity extends AppCompatActivity {
 
     private void loadPendingRentalRequests(String uid, List<String> myRoomIds) {
         db.collection("rental_requests")
+                .whereEqualTo("landlordId", uid)
                 .whereEqualTo("status", "PENDING")
                 .get()
                 .addOnSuccessListener(queryDocumentSnapshots -> {
@@ -313,11 +313,7 @@ public class LandlordHomeActivity extends AppCompatActivity {
                         RentalRequest req = doc.toObject(RentalRequest.class);
                         if (req != null) {
                             req.setId(doc.getId());
-                            boolean isMyRequest = (req.getLandlordId() != null && req.getLandlordId().equals(uid))
-                                    || (req.getRoomId() != null && myRoomIds.contains(req.getRoomId()));
-                            if (isMyRequest) {
-                                pendingRequestList.add(req);
-                            }
+                            pendingRequestList.add(req);
                         }
                     }
 
@@ -337,7 +333,7 @@ public class LandlordHomeActivity extends AppCompatActivity {
                     }
                 })
                 .addOnFailureListener(e -> {
-                    // Xử lý im lặng nếu mạng bận
+                    Toast.makeText(this, "Lỗi tải yêu cầu thuê: " + e.getMessage(), Toast.LENGTH_SHORT).show();
                 });
     }
 
@@ -356,31 +352,55 @@ public class LandlordHomeActivity extends AppCompatActivity {
     private void executeApproveRequest(RentalRequest request) {
         if (request.getId() == null || request.getRoomId() == null) return;
 
-        // 1. Cập nhật rental_requests: status = "APPROVED"
-        db.collection("rental_requests").document(request.getId())
-                .update("status", "APPROVED")
-                .addOnSuccessListener(aVoid -> {
-                    // 2. Cập nhật room: status = "Đang thuê", tenantId, tenantName, tenantPhone, occupants
-                    Map<String, Object> roomUpdates = new HashMap<>();
-                    roomUpdates.put("status", "Đang thuê");
-                    roomUpdates.put("tenantId", request.getTenantId());
-                    roomUpdates.put("tenantName", request.getTenantName());
-                    roomUpdates.put("tenantPhone", request.getTenantPhone());
-                    roomUpdates.put("occupants", request.getOccupants());
+        String landlordUid = mAuth.getCurrentUser() != null ? mAuth.getCurrentUser().getUid() : "";
+        String roomId = request.getRoomId();
+        String requestId = request.getId();
 
-                    db.collection("rooms").document(request.getRoomId())
-                            .update(roomUpdates)
-                            .addOnSuccessListener(unused -> {
-                                Toast.makeText(this, "Đã duyệt yêu cầu thuê phòng thành công!", Toast.LENGTH_SHORT).show();
-                                loadDashboardData();
+        // 1. Cập nhật room: status = "Đang thuê", tenantId, tenantName, tenantPhone, occupants
+        Map<String, Object> roomUpdates = new HashMap<>();
+        roomUpdates.put("status", "Đang thuê");
+        roomUpdates.put("tenantId", request.getTenantId());
+        roomUpdates.put("tenantName", request.getTenantName());
+        roomUpdates.put("tenantPhone", request.getTenantPhone());
+        roomUpdates.put("occupants", request.getOccupants());
+
+        db.collection("rooms").document(roomId)
+                .update(roomUpdates)
+                .addOnSuccessListener(unused -> {
+                    // 2. Chuyển đơn này sang APPROVED
+                    db.collection("rental_requests").document(requestId)
+                            .update("status", "APPROVED")
+                            .addOnSuccessListener(aVoid -> {
+                                // 3. Tự động từ chối mọi đơn PENDING khác của cùng phòng đó
+                                db.collection("rental_requests")
+                                        .whereEqualTo("landlordId", landlordUid)
+                                        .whereEqualTo("roomId", roomId)
+                                        .whereEqualTo("status", "PENDING")
+                                        .get()
+                                        .addOnSuccessListener(snap -> {
+                                            for (DocumentSnapshot doc : snap.getDocuments()) {
+                                                if (!doc.getId().equals(requestId)) {
+                                                    doc.getReference().update(
+                                                            "status", "REJECTED",
+                                                            "rejectReason", "Phòng đã được cho thuê"
+                                                    );
+                                                }
+                                            }
+                                            Toast.makeText(this, "Đã duyệt yêu cầu thuê phòng thành công!", Toast.LENGTH_SHORT).show();
+                                            loadDashboardData();
+                                        })
+                                        .addOnFailureListener(e -> {
+                                            Toast.makeText(this, "Đã duyệt yêu cầu thuê phòng thành công!", Toast.LENGTH_SHORT).show();
+                                            loadDashboardData();
+                                        });
                             })
                             .addOnFailureListener(e -> {
-                                Toast.makeText(this, "Lỗi cập nhật phòng: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                                Toast.makeText(this, "Lỗi cập nhật yêu cầu: " + e.getMessage(), Toast.LENGTH_SHORT).show();
                                 loadDashboardData();
                             });
                 })
                 .addOnFailureListener(e -> {
-                    Toast.makeText(this, "Lỗi duyệt yêu cầu: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Lỗi cập nhật phòng: " + e.getMessage(), Toast.LENGTH_SHORT).show();
                 });
     }
 
@@ -409,9 +429,6 @@ public class LandlordHomeActivity extends AppCompatActivity {
                 });
     }
 
-    /**
-     * ẨN/HIỆN THẺ PHÒNG THEO SỐ LƯỢNG PHÒNG THỰC TẾ
-     */
     private void updateRecentRoomsUI(List<Room> rooms) {
         if (rooms == null || rooms.isEmpty()) {
             if (cardRecentRoom1 != null) cardRecentRoom1.setVisibility(View.GONE);
@@ -419,20 +436,17 @@ public class LandlordHomeActivity extends AppCompatActivity {
             return;
         }
 
-        // Hiển thị Phòng 1
         if (cardRecentRoom1 != null) {
             cardRecentRoom1.setVisibility(View.VISIBLE);
             bindRoomDataToView(rooms.get(0), tvRecentRoom1, tvRecentRoomDesc1, tvRecentStatus1);
         }
 
-        // Kiểm tra xem có Phòng thứ 2 hay không
         if (rooms.size() > 1) {
             if (cardRecentRoom2 != null) {
                 cardRecentRoom2.setVisibility(View.VISIBLE);
                 bindRoomDataToView(rooms.get(1), tvRecentRoom2, tvRecentRoomDesc2, tvRecentStatus2);
             }
         } else {
-            // Nếu chỉ có 1 phòng -> ẨN THẺ PHÒNG 2 HOÀN TOÀN
             if (cardRecentRoom2 != null) {
                 cardRecentRoom2.setVisibility(View.GONE);
             }
@@ -463,13 +477,12 @@ public class LandlordHomeActivity extends AppCompatActivity {
             }
         }
     }
+
     @Override
     protected void onStart() {
         super.onStart();
 
-        com.google.firebase.auth.FirebaseUser user =
-                FirebaseAuth.getInstance().getCurrentUser();
-
+        com.google.firebase.auth.FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
         if (user == null) return;
 
         if (unreadChatListener != null) {
@@ -480,18 +493,12 @@ public class LandlordHomeActivity extends AppCompatActivity {
                 user.getUid(),
                 (snapshot, error) -> {
                     if (error != null) {
-                        android.util.Log.e(
-                                "RentHubHome",
-                                "Lỗi theo dõi tin nhắn chưa đọc",
-                                error
-                        );
+                        android.util.Log.e("RentHubHome", "Lỗi theo dõi tin nhắn chưa đọc", error);
                         return;
                     }
 
                     if (badgeHomeChatDot != null && snapshot != null) {
-                        badgeHomeChatDot.setVisibility(
-                                snapshot.isEmpty() ? View.GONE : View.VISIBLE
-                        );
+                        badgeHomeChatDot.setVisibility(snapshot.isEmpty() ? View.GONE : View.VISIBLE);
                     }
                 }
         );
@@ -503,7 +510,6 @@ public class LandlordHomeActivity extends AppCompatActivity {
             unreadChatListener.remove();
             unreadChatListener = null;
         }
-
         super.onStop();
     }
 }

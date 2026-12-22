@@ -12,6 +12,8 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.renthub.R;
+import com.example.renthub.ui.chat.ChatActivity;
+import com.example.renthub.ui.chat.ChatRepository;
 import com.example.renthub.ui.invoice.Invoice;
 import com.example.renthub.ui.invoice.TenantInvoiceDetailActivity;
 import com.example.renthub.ui.room.RentalRequest;
@@ -25,17 +27,13 @@ import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.ListenerRegistration;
 import com.google.firebase.firestore.QueryDocumentSnapshot;
 
 import java.util.ArrayList;
 import java.util.List;
 
-import com.example.renthub.ui.chat.ChatActivity;
-import com.example.renthub.ui.chat.ChatRepository;
-import com.google.firebase.firestore.ListenerRegistration;
-
 public class TenantHomeActivity extends AppCompatActivity {
-
 
     private final ChatRepository chatRepository = new ChatRepository();
     private ListenerRegistration unreadChatListener;
@@ -62,7 +60,7 @@ public class TenantHomeActivity extends AppCompatActivity {
 
     private View badgeHomeNotificationDot;
     private android.widget.ImageButton btnHomeNotification;
-    private com.google.firebase.firestore.ListenerRegistration notificationListener;
+    private ListenerRegistration notificationListener;
     private boolean isFirstNotifLoad = true;
 
     @Override
@@ -95,7 +93,6 @@ public class TenantHomeActivity extends AppCompatActivity {
         loadMyRentedRoomInfo();
         loadMyRentalRequests();
         loadAvailableRoomsFromFirebase();
-        listenToTenantNotifications();
     }
 
     @Override
@@ -108,6 +105,18 @@ public class TenantHomeActivity extends AppCompatActivity {
 
     private void listenToTenantNotifications() {
         if (auth.getCurrentUser() == null) return;
+
+        // Nếu chưa thuê phòng -> ngắt lắng nghe thông báo từ chủ trọ cũ
+        if (myRentedRoom == null) {
+            if (notificationListener != null) {
+                notificationListener.remove();
+                notificationListener = null;
+            }
+            if (badgeHomeNotificationDot != null) badgeHomeNotificationDot.setVisibility(View.GONE);
+            if (btnHomeNotification != null) btnHomeNotification.setColorFilter(Color.parseColor("#14344B"));
+            return;
+        }
+
         String uid = auth.getCurrentUser().getUid();
 
         if (notificationListener != null) {
@@ -175,15 +184,24 @@ public class TenantHomeActivity extends AppCompatActivity {
         if (spaceStat4 != null) spaceStat4.setVisibility(View.GONE);
         badgeHomeChatDot = findViewById(R.id.badgeHomeChatDot);
 
-        findViewById(R.id.btnHomeChat).setOnClickListener(v -> {
-            startActivity(new Intent(this, ChatActivity.class));
-        });
+        View btnHomeChat = findViewById(R.id.btnHomeChat);
+        if (btnHomeChat != null) {
+            btnHomeChat.setOnClickListener(v -> {
+                if (myRentedRoom == null) {
+                    Toast.makeText(this, "Bạn cần thuê phòng để nhắn tin với chủ trọ!", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                Intent intent = new Intent(this, ChatActivity.class);
+                intent.putExtra("LANDLORD_ID", myRentedRoom.getLandlordId());
+                intent.putExtra("LANDLORD_NAME", myRentedRoom.getLandlordName());
+                startActivity(intent);
+            });
+        }
     }
 
     private void setupTenantUI() {
         setText(R.id.tvHomeRole, "NGƯỜI THUÊ");
 
-        // Hiển thị tên người dùng nếu có truyền từ Intent hoặc Firebase
         Intent intent = getIntent();
         if (intent != null && intent.hasExtra("FULL_NAME")) {
             String fullName = intent.getStringExtra("FULL_NAME");
@@ -198,7 +216,6 @@ public class TenantHomeActivity extends AppCompatActivity {
         }
 
         setText(R.id.tvHomeSubtitle, "Không gian sống của bạn, trong tầm tay");
-
         setText(R.id.tvHeroTitle, "Quản lý phòng thuê");
         setText(R.id.tvHeroSubtitle, "Theo dõi phòng đang thuê và các dịch vụ tiện ích.");
         if (btnHomeViewRooms != null) {
@@ -244,7 +261,6 @@ public class TenantHomeActivity extends AppCompatActivity {
     private void setupRoomRecyclerView() {
         if (recyclerViewAvailableRooms != null) {
             recyclerViewAvailableRooms.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.VERTICAL, false));
-            // isLandlord = false để người thuê không nhìn thấy nút Xóa phòng
             roomAdapter = new RoomAdapter(availableRoomList, false, new RoomAdapter.OnRoomActionListener() {
                 @Override
                 public void onView(Room room) {
@@ -283,29 +299,47 @@ public class TenantHomeActivity extends AppCompatActivity {
             cardRecentRoom1.setOnClickListener(openMyRoomListener);
         }
 
-        View btnHomeNotification = findViewById(R.id.btnHomeNotification);
-        if (btnHomeNotification != null) {
-            btnHomeNotification.setOnClickListener(v -> {
+        // Thông báo (chuông)
+        View btnHomeNotif = findViewById(R.id.btnHomeNotification);
+        if (btnHomeNotif != null) {
+            btnHomeNotif.setOnClickListener(v -> {
+                if (myRentedRoom == null) {
+                    Toast.makeText(this, "Bạn chưa thuê phòng nên không có thông báo từ chủ trọ!", Toast.LENGTH_SHORT).show();
+                    return;
+                }
                 Intent intent = new Intent(TenantHomeActivity.this, com.example.renthub.ui.notification.NotificationActivity.class);
                 startActivity(intent);
             });
         }
 
+        // Hóa đơn
         View btnNavInvoice = findViewById(R.id.btnNavInvoice);
         if (btnNavInvoice != null) {
-            btnNavInvoice.setOnClickListener(v -> loadTenantInvoiceAndNavigate());
+            btnNavInvoice.setOnClickListener(v -> {
+                if (myRentedRoom == null) {
+                    Toast.makeText(this, "Bạn chưa thuê phòng nào nên chưa có hóa đơn!", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                loadTenantInvoiceAndNavigate();
+            });
         }
 
+        // Bảng tin
         View btnNavNews = findViewById(R.id.btnNavNews);
         if (btnNavNews != null) {
             btnNavNews.setOnClickListener(v -> {
+                if (myRentedRoom == null) {
+                    Toast.makeText(this, "Bạn chưa thuê phòng nên không thể xem bảng tin!", Toast.LENGTH_SHORT).show();
+                    return;
+                }
                 Intent intent = new Intent(TenantHomeActivity.this, com.example.renthub.ui.community.CommunityActivity.class);
                 intent.putExtra("USER_ROLE", "TENANT");
+                intent.putExtra("LANDLORD_ID", myRentedRoom.getLandlordId());
                 startActivity(intent);
             });
         }
 
-        // Bắt sự kiện menu bottom nav: Chuyển sang màn hình Cài đặt & Tài khoản
+        // Cài đặt
         View btnNavSettings = findViewById(R.id.btnNavSettings);
         if (btnNavSettings != null) {
             btnNavSettings.setOnClickListener(v -> {
@@ -314,8 +348,12 @@ public class TenantHomeActivity extends AppCompatActivity {
             });
         }
 
-        // Tạo Listener mở màn hình Sự cố truyền kèm danh sách ID + Tên phòng
+        // Sự cố (Bottom nav & thẻ Stat3)
         View.OnClickListener openIssueListener = v -> {
+            if (myRentedRoom == null || rentedRoomIds.isEmpty()) {
+                Toast.makeText(this, "Bạn cần thuê phòng để có thể báo cáo sự cố!", Toast.LENGTH_SHORT).show();
+                return;
+            }
             Intent intent = new Intent(TenantHomeActivity.this, com.example.renthub.ui.issue.IssueListActivity.class);
             intent.putExtra("USER_ROLE", "TENANT");
             intent.putStringArrayListExtra("EXTRA_ROOM_IDS", rentedRoomIds);
@@ -323,13 +361,11 @@ public class TenantHomeActivity extends AppCompatActivity {
             startActivity(intent);
         };
 
-
         View cardIssue = findViewById(R.id.btnNavIssue);
         if (cardIssue != null) {
             cardIssue.setOnClickListener(openIssueListener);
         }
 
-        // Gán sự kiện click cho thẻ Thống kê Sự cố ở giữa Dashboard
         View cardStat3 = findViewById(R.id.cardStat3);
         if (cardStat3 != null) {
             cardStat3.setOnClickListener(openIssueListener);
@@ -338,57 +374,37 @@ public class TenantHomeActivity extends AppCompatActivity {
 
     private void loadTenantInvoiceAndNavigate() {
         FirebaseUser currentUser = auth.getCurrentUser();
-        if (currentUser == null) return;
-
-        String currentUserId = currentUser.getUid();
-
-        if (myRentedRoom != null && myRentedRoom.getId() != null) {
-            db.collection("invoices")
-                    .whereEqualTo("tenantId", currentUserId)
-                    .whereEqualTo("roomId", myRentedRoom.getId())
-                    .get()
-                    .addOnSuccessListener(querySnapshot -> {
-                        if (!querySnapshot.isEmpty()) {
-                            DocumentSnapshot doc = querySnapshot.getDocuments().get(0);
-                            Invoice invoice = doc.toObject(Invoice.class);
-                            if (invoice != null) {
-                                invoice.setId(doc.getId());
-                                Intent intent = new Intent(TenantHomeActivity.this, TenantInvoiceDetailActivity.class);
-                                intent.putExtra(TenantInvoiceDetailActivity.EXTRA_INVOICE, invoice);
-                                startActivity(intent);
-                            }
-                        } else {
-                            Toast.makeText(this, "Phòng của bạn chưa có hóa đơn nào!", Toast.LENGTH_SHORT).show();
-                        }
-                    })
-                    .addOnFailureListener(e -> Toast.makeText(this, "Lỗi tải hóa đơn: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-        } else {
-            db.collection("users").document(currentUserId).get().addOnSuccessListener(userDoc -> {
-                String tenantName = userDoc.getString("fullName");
-                if (tenantName != null && !tenantName.isEmpty()) {
-                    db.collection("invoices")
-                            .whereEqualTo("tenantId", currentUserId)
-                            .get()
-                            .addOnSuccessListener(querySnapshot -> {
-                                if (!querySnapshot.isEmpty()) {
-                                    DocumentSnapshot doc = querySnapshot.getDocuments().get(0);
-                                    Invoice invoice = doc.toObject(Invoice.class);
-                                    if (invoice != null) {
-                                        invoice.setId(doc.getId());
-                                        Intent intent = new Intent(TenantHomeActivity.this, TenantInvoiceDetailActivity.class);
-                                        intent.putExtra(TenantInvoiceDetailActivity.EXTRA_INVOICE, invoice);
-                                        startActivity(intent);
-                                    }
-                                } else {
-                                    Toast.makeText(this, "Bạn chưa có hóa đơn thanh toán nào!", Toast.LENGTH_SHORT).show();
-                                }
-                            })
-                            .addOnFailureListener(e -> Toast.makeText(this, "Lỗi tải hóa đơn: " + e.getMessage(), Toast.LENGTH_SHORT).show());
-                } else {
-                    Toast.makeText(this, "Bạn chưa thuê phòng nào!", Toast.LENGTH_SHORT).show();
-                }
-            });
+        if (currentUser == null || myRentedRoom == null || myRentedRoom.getId() == null) {
+            Toast.makeText(this, "Bạn chưa thuê phòng nào!", Toast.LENGTH_SHORT).show();
+            return;
         }
+
+        db.collection("invoices")
+                .whereEqualTo("tenantId", currentUser.getUid())
+                .whereEqualTo("roomId", myRentedRoom.getId())
+                .get()
+                .addOnSuccessListener(querySnapshot -> {
+                    Invoice activeInvoice = null;
+                    for (DocumentSnapshot doc : querySnapshot) {
+                        String status = doc.getString("status");
+                        if (status == null || !status.equalsIgnoreCase("CANCELLED")) {
+                            activeInvoice = doc.toObject(Invoice.class);
+                            if (activeInvoice != null) {
+                                activeInvoice.setId(doc.getId());
+                                break;
+                            }
+                        }
+                    }
+
+                    if (activeInvoice != null) {
+                        Intent intent = new Intent(TenantHomeActivity.this, TenantInvoiceDetailActivity.class);
+                        intent.putExtra(TenantInvoiceDetailActivity.EXTRA_INVOICE, activeInvoice);
+                        startActivity(intent);
+                    } else {
+                        Toast.makeText(this, "Phòng của bạn chưa có hóa đơn nào!", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .addOnFailureListener(e -> Toast.makeText(this, "Lỗi tải hóa đơn: " + e.getMessage(), Toast.LENGTH_SHORT).show());
     }
 
     private void loadMyRentedRoomInfo() {
@@ -397,7 +413,6 @@ public class TenantHomeActivity extends AppCompatActivity {
 
         String currentUserId = currentUser.getUid();
 
-        // 1. Tìm phòng theo tenantId và cập nhật chính xác số lượng phòng đã thuê
         db.collection("rooms")
                 .whereEqualTo("tenantId", currentUserId)
                 .get()
@@ -405,7 +420,6 @@ public class TenantHomeActivity extends AppCompatActivity {
                     int rentedCount = queryDocumentSnapshots.size();
                     setText(R.id.tvStat1, String.format(java.util.Locale.getDefault(), "%02d", rentedCount));
 
-                    // Đã bổ sung: Làm sạch và nạp lại danh sách ID/Tên phòng
                     rentedRoomIds.clear();
                     rentedRoomNames.clear();
 
@@ -445,7 +459,13 @@ public class TenantHomeActivity extends AppCompatActivity {
                         if (cardRecentRoom1 != null) {
                             cardRecentRoom1.setVisibility(View.GONE);
                         }
+                        if (badgeHomeChatDot != null) {
+                            badgeHomeChatDot.setVisibility(View.GONE);
+                        }
                     }
+
+                    // Cập nhật lại lắng nghe thông báo theo trạng thái phòng hiện tại
+                    listenToTenantNotifications();
                 })
                 .addOnFailureListener(e -> Toast.makeText(this, "Không thể tải thông tin phòng của bạn", Toast.LENGTH_SHORT).show());
     }
@@ -475,9 +495,7 @@ public class TenantHomeActivity extends AppCompatActivity {
                         layoutRentalRequestsSection.setVisibility(myRentalRequests.isEmpty() ? View.GONE : View.VISIBLE);
                     }
                 })
-                .addOnFailureListener(e -> {
-                    // Xử lý khi lỗi hoặc không thể tải danh sách yêu cầu
-                });
+                .addOnFailureListener(e -> {});
     }
 
     private void loadAvailableRoomsFromFirebase() {
@@ -494,7 +512,6 @@ public class TenantHomeActivity extends AppCompatActivity {
                             String status = room.getStatus() != null ? room.getStatus().toLowerCase() : "";
                             boolean isAvailable = status.contains("trống") || (!status.contains("thuê") && !room.isFull());
 
-                            // Chỉ thêm các phòng còn trống vào danh sách gợi ý cho người thuê
                             if (isAvailable) {
                                 availableRoomList.add(room);
                             }
@@ -518,13 +535,12 @@ public class TenantHomeActivity extends AppCompatActivity {
             view.setText(text);
         }
     }
+
     @Override
     protected void onStart() {
         super.onStart();
 
-        com.google.firebase.auth.FirebaseUser user =
-                FirebaseAuth.getInstance().getCurrentUser();
-
+        FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
         if (user == null) return;
 
         if (unreadChatListener != null) {
@@ -535,18 +551,14 @@ public class TenantHomeActivity extends AppCompatActivity {
                 user.getUid(),
                 (snapshot, error) -> {
                     if (error != null) {
-                        android.util.Log.e(
-                                "RentHubHome",
-                                "Lỗi theo dõi tin nhắn chưa đọc",
-                                error
-                        );
+                        android.util.Log.e("RentHubHome", "Lỗi theo dõi tin nhắn chưa đọc", error);
                         return;
                     }
 
                     if (badgeHomeChatDot != null && snapshot != null) {
-                        badgeHomeChatDot.setVisibility(
-                                snapshot.isEmpty() ? View.GONE : View.VISIBLE
-                        );
+                        // Chỉ hiện chấm đỏ tin nhắn khi đang có phòng thuê
+                        boolean showDot = myRentedRoom != null && !snapshot.isEmpty();
+                        badgeHomeChatDot.setVisibility(showDot ? View.VISIBLE : View.GONE);
                     }
                 }
         );

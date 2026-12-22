@@ -1,7 +1,6 @@
 package com.example.renthub.ui.room;
 
 import android.app.DatePickerDialog;
-import android.content.Context;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
@@ -135,7 +134,6 @@ public class RentRoomBottomSheetDialog extends BottomSheetDialogFragment {
         tvSheetRoomPrice.setText(priceStr + " đ");
         tvSheetDeposit.setText(priceStr + " đ");
 
-        // Gợi ý ngày vào ở mặc định là ngày mai
         selectedCalendar.add(Calendar.DAY_OF_MONTH, 1);
         updateStartDateDisplay();
     }
@@ -162,9 +160,7 @@ public class RentRoomBottomSheetDialog extends BottomSheetDialogFragment {
 
     private void setupListeners() {
         btnCloseSheet.setOnClickListener(v -> dismiss());
-
         edtRentStartDate.setOnClickListener(v -> showDatePicker());
-
         btnSubmitRent.setOnClickListener(v -> handleConfirmRent());
     }
 
@@ -182,7 +178,6 @@ public class RentRoomBottomSheetDialog extends BottomSheetDialogFragment {
                 selectedCalendar.get(Calendar.DAY_OF_MONTH)
         );
 
-        // Không cho phép chọn ngày trong quá khứ
         datePickerDialog.getDatePicker().setMinDate(System.currentTimeMillis() - 1000);
         datePickerDialog.show();
     }
@@ -235,7 +230,6 @@ public class RentRoomBottomSheetDialog extends BottomSheetDialogFragment {
         final String finalDuration = rbDuration12Months.isChecked() ? "12 tháng"
                 : (rbDurationFlexible.isChecked() ? "Linh hoạt" : "6 tháng");
 
-        // Xử lý danh sách người ở cùng
         List<String> occupantsList = new ArrayList<>();
         String occupantsRaw = edtRentOccupants.getText() != null ? edtRentOccupants.getText().toString().trim() : "";
         if (!occupantsRaw.isEmpty()) {
@@ -253,7 +247,6 @@ public class RentRoomBottomSheetDialog extends BottomSheetDialogFragment {
         String tenantUid = currentUser.getUid();
         String roomId = room.getId();
 
-        // Kiểm tra xem đã gửi yêu cầu đang chờ duyệt cho phòng này chưa
         db.collection("rental_requests")
                 .whereEqualTo("roomId", roomId)
                 .whereEqualTo("tenantId", tenantUid)
@@ -276,6 +269,31 @@ public class RentRoomBottomSheetDialog extends BottomSheetDialogFragment {
 
     private void saveRentalRequest(String tenantUid, String fullName, String phone, String idCard,
                                    String startDate, String duration, String note, List<String> occupantsList) {
+        String landlordId = room.getLandlordId();
+        if (TextUtils.isEmpty(landlordId)) {
+            db.collection("rooms").document(room.getId()).get()
+                    .addOnSuccessListener(doc -> {
+                        if (doc.exists() && !TextUtils.isEmpty(doc.getString("landlordId"))) {
+                            room.setLandlordId(doc.getString("landlordId"));
+                            room.setLandlordName(doc.getString("landlordName"));
+                            room.setLandlordPhone(doc.getString("landlordPhone"));
+                            writeRentalRequest(tenantUid, fullName, phone, idCard, startDate, duration, note, occupantsList);
+                        } else {
+                            setLoading(false);
+                            Toast.makeText(getContext(), "Lỗi: Phòng này chưa có thông tin chủ trọ (landlordId)!", Toast.LENGTH_LONG).show();
+                        }
+                    })
+                    .addOnFailureListener(e -> {
+                        setLoading(false);
+                        Toast.makeText(getContext(), "Lỗi lấy thông tin phòng: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    });
+        } else {
+            writeRentalRequest(tenantUid, fullName, phone, idCard, startDate, duration, note, occupantsList);
+        }
+    }
+
+    private void writeRentalRequest(String tenantUid, String fullName, String phone, String idCard,
+                                    String startDate, String duration, String note, List<String> occupantsList) {
         Map<String, Object> requestData = new HashMap<>();
         requestData.put("roomId", room.getId());
         requestData.put("roomName", room.getName());
@@ -294,7 +312,7 @@ public class RentRoomBottomSheetDialog extends BottomSheetDialogFragment {
         requestData.put("deposit", room.getPrice());
         requestData.put("occupants", occupantsList);
         requestData.put("note", note);
-        requestData.put("status", "PENDING"); // Đang chờ chủ trọ phê duyệt
+        requestData.put("status", "PENDING");
         requestData.put("createdAt", FieldValue.serverTimestamp());
 
         db.collection("rental_requests")

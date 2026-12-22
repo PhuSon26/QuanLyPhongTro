@@ -13,6 +13,9 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 
+import com.cloudinary.android.MediaManager;
+import com.cloudinary.android.callback.ErrorInfo;
+import com.cloudinary.android.callback.UploadCallback;
 import com.example.renthub.R;
 import com.example.renthub.ui.notification.NotificationHelper;
 import com.example.renthub.ui.room.Room;
@@ -25,11 +28,11 @@ import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.QueryDocumentSnapshot;
-import com.google.firebase.storage.FirebaseStorage;
-import com.google.firebase.storage.StorageReference;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -48,7 +51,6 @@ public class CreateIssueActivity extends AppCompatActivity {
     private Uri imageUri;
 
     private FirebaseFirestore db;
-    private FirebaseStorage storage;
     private String currentTenantId;
     private String currentTenantName = "Người thuê";
     private String selectedRoomId = "";
@@ -73,7 +75,7 @@ public class CreateIssueActivity extends AppCompatActivity {
         setContentView(R.layout.activity_create_issue);
 
         db = FirebaseFirestore.getInstance();
-        storage = FirebaseStorage.getInstance();
+        initCloudinaryIfNeeded();
 
         // 1. Lấy ID người dùng ĐẦU TIÊN để tránh bị null khi query Firestore
         FirebaseUser currentUser = FirebaseAuth.getInstance().getCurrentUser();
@@ -111,6 +113,16 @@ public class CreateIssueActivity extends AppCompatActivity {
         });
 
         btnSubmit.setOnClickListener(v -> uploadImageAndSaveIssue());
+    }
+
+    private void initCloudinaryIfNeeded() {
+        try {
+            Map<String, Object> config = new HashMap<>();
+            config.put("cloud_name", "m3ni6j4u");
+            MediaManager.init(this, config);
+        } catch (IllegalStateException e) {
+            // MediaManager đã được khởi tạo trước đó thì bỏ qua
+        }
     }
 
     private void initViews() {
@@ -223,25 +235,33 @@ public class CreateIssueActivity extends AppCompatActivity {
             return;
         }
 
-        try {
-            StorageReference storageRef = storage.getReference().child("issue_images/" + issueId + ".jpg");
-            storageRef.putFile(imageUri).continueWithTask(task -> {
-                if (!task.isSuccessful()) {
-                    throw task.getException();
-                }
-                return storageRef.getDownloadUrl();
-            }).addOnCompleteListener(task -> {
-                if (task.isSuccessful() && task.getResult() != null) {
-                    String imageUrl = task.getResult().toString();
-                    saveIssueToFirestore(issueId, selectedRoomId, type, title, description, imageUrl);
-                } else {
-                    Toast.makeText(CreateIssueActivity.this, "Bỏ qua tải ảnh, đang lưu thông tin sự cố...", Toast.LENGTH_SHORT).show();
-                    saveIssueToFirestore(issueId, selectedRoomId, type, title, description, "");
-                }
-            });
-        } catch (Exception e) {
-            saveIssueToFirestore(issueId, selectedRoomId, type, title, description, "");
-        }
+        MediaManager.get().upload(imageUri)
+                .unsigned("renthub_rooms")
+                .callback(new UploadCallback() {
+                    @Override
+                    public void onStart(String requestId) {}
+
+                    @Override
+                    public void onProgress(String requestId, long bytes, long totalBytes) {}
+
+                    @Override
+                    public void onSuccess(String requestId, Map resultData) {
+                        String downloadUrl = (String) resultData.get("secure_url");
+                        saveIssueToFirestore(issueId, selectedRoomId, type, title, description, downloadUrl != null ? downloadUrl : "");
+                    }
+
+                    @Override
+                    public void onError(String requestId, ErrorInfo error) {
+                        if (pbSubmitting != null) pbSubmitting.setVisibility(View.GONE);
+                        btnSubmit.setEnabled(true);
+                        btnSubmit.setText("Gửi Báo Cáo Sự Cố");
+                        Toast.makeText(CreateIssueActivity.this, "Lỗi upload ảnh: " + error.getDescription(), Toast.LENGTH_SHORT).show();
+                    }
+
+                    @Override
+                    public void onReschedule(String requestId, ErrorInfo error) {}
+                })
+                .dispatch();
     }
 
     private void saveIssueToFirestore(String issueId, String roomId, String type, String title, String description, String imageUrl) {

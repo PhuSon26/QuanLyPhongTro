@@ -49,5 +49,6 @@ dependencies {
     implementation("com.google.firebase:firebase-storage")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("com.github.bumptech.glide:glide:4.16.0")
+    implementation("com.cloudinary:cloudinary-android:3.1.2")
     annotationProcessor("com.github.bumptech.glide:compiler:4.16.0")
 }

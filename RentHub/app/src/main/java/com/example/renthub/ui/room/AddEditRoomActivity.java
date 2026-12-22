@@ -24,6 +24,9 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
+import com.cloudinary.android.MediaManager;
+import com.cloudinary.android.callback.ErrorInfo;
+import com.cloudinary.android.callback.UploadCallback;
 import com.example.renthub.R;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
@@ -77,6 +80,7 @@ public class AddEditRoomActivity extends AppCompatActivity {
         db = FirebaseFirestore.getInstance();
         mAuth = FirebaseAuth.getInstance();
 
+        initCloudinaryIfNeeded();
         initViews();
         lockLandlordInfoFields();
         setupImageRecyclerView();
@@ -84,6 +88,16 @@ public class AddEditRoomActivity extends AppCompatActivity {
         loadLandlordProfileInfo();
         setupListeners();
         updateOccupantUI();
+    }
+
+    private void initCloudinaryIfNeeded() {
+        try {
+            Map<String, Object> config = new HashMap<>();
+            config.put("cloud_name", "m3ni6j4u");
+            MediaManager.init(this, config);
+        } catch (IllegalStateException e) {
+            // MediaManager đã được khởi tạo trước đó thì bỏ qua
+        }
     }
 
     private void initViews() {
@@ -371,6 +385,69 @@ public class AddEditRoomActivity extends AppCompatActivity {
             }
         }
 
+        btnSaveRoom.setEnabled(false);
+        btnSaveRoom.setText("Đang xử lý ảnh...");
+
+        List<String> imagesToUpload = new ArrayList<>();
+        List<String> finalImageUrls = new ArrayList<>();
+
+        for (String imgPath : roomImageList) {
+            if (imgPath.startsWith("content://") || imgPath.startsWith("file://")) {
+                imagesToUpload.add(imgPath);
+            } else {
+                finalImageUrls.add(imgPath);
+            }
+        }
+
+        if (imagesToUpload.isEmpty()) {
+            executeSaveRoomData(finalImageUrls, name, location, area, price, status, maxOccupants, landlordName, landlordPhone, tenantName, tenantPhone);
+            return;
+        }
+
+        final int totalImagesToUpload = imagesToUpload.size();
+        final int[] uploadedCount = {0};
+
+        for (String imageUriStr : imagesToUpload) {
+            Uri imageUri = Uri.parse(imageUriStr);
+            MediaManager.get().upload(imageUri)
+                    .unsigned("renthub_rooms")
+                    .callback(new UploadCallback() {
+                        @Override
+                        public void onStart(String requestId) {}
+
+                        @Override
+                        public void onProgress(String requestId, long bytes, long totalBytes) {}
+
+                        @Override
+                        public void onSuccess(String requestId, Map resultData) {
+                            String downloadUrl = (String) resultData.get("secure_url");
+                            if (downloadUrl != null) {
+                                finalImageUrls.add(downloadUrl);
+                            }
+
+                            uploadedCount[0]++;
+                            if (uploadedCount[0] == totalImagesToUpload) {
+                                executeSaveRoomData(finalImageUrls, name, location, area, price, status, maxOccupants, landlordName, landlordPhone, tenantName, tenantPhone);
+                            }
+                        }
+
+                        @Override
+                        public void onError(String requestId, ErrorInfo error) {
+                            btnSaveRoom.setEnabled(true);
+                            btnSaveRoom.setText(currentRoom != null ? "Cập nhật phòng" : "Thêm phòng mới");
+                            Toast.makeText(AddEditRoomActivity.this, "Lỗi upload ảnh: " + error.getDescription(), Toast.LENGTH_SHORT).show();
+                        }
+
+                        @Override
+                        public void onReschedule(String requestId, ErrorInfo error) {}
+                    })
+                    .dispatch();
+        }
+    }
+
+    private void executeSaveRoomData(List<String> imageUrls, String name, String location, String area, String price,
+                                     String status, int maxOccupants, String landlordName, String landlordPhone,
+                                     String tenantName, String tenantPhone) {
         String landlordId = mAuth.getCurrentUser() != null ? mAuth.getCurrentUser().getUid() : "";
 
         Map<String, Object> roomData = new HashMap<>();
@@ -389,14 +466,8 @@ public class AddEditRoomActivity extends AppCompatActivity {
         roomData.put("tenantName", tenantName);
         roomData.put("tenantPhone", tenantPhone);
 
-        roomData.put("images", roomImageList);
-        if (!roomImageList.isEmpty()) {
-            roomData.put("imageUrl", roomImageList.get(0));
-        } else {
-            roomData.put("imageUrl", "");
-        }
-
-        btnSaveRoom.setEnabled(false);
+        roomData.put("images", imageUrls);
+        roomData.put("imageUrl", !imageUrls.isEmpty() ? imageUrls.get(0) : "");
 
         if (currentRoom != null && currentRoom.getId() != null) {
             db.collection("rooms").document(currentRoom.getId())
@@ -407,6 +478,7 @@ public class AddEditRoomActivity extends AppCompatActivity {
                     })
                     .addOnFailureListener(e -> {
                         btnSaveRoom.setEnabled(true);
+                        btnSaveRoom.setText("Cập nhật phòng");
                         Toast.makeText(this, "Lỗi cập nhật: " + e.getMessage(), Toast.LENGTH_SHORT).show();
                     });
         } else {
@@ -418,6 +490,7 @@ public class AddEditRoomActivity extends AppCompatActivity {
                     })
                     .addOnFailureListener(e -> {
                         btnSaveRoom.setEnabled(true);
+                        btnSaveRoom.setText("Thêm phòng mới");
                         Toast.makeText(this, "Lỗi thêm phòng: " + e.getMessage(), Toast.LENGTH_SHORT).show();
                     });
         }
@@ -461,7 +534,7 @@ public class AddEditRoomActivity extends AppCompatActivity {
             Glide.with(holder.itemView.getContext())
                     .load(images.get(position))
                     .centerCrop()
-                    .into(holder.itemView.getContext() != null ? holder.imageView : holder.imageView);
+                    .into(holder.imageView);
 
             holder.itemView.setOnLongClickListener(v -> {
                 if (listener != null) listener.onRemove(holder.getAdapterPosition());

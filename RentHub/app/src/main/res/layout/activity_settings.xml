@@ -74,12 +74,11 @@
 
                         <ImageView
                             android:id="@+id/imgSettingsAvatar"
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
+                            android:layout_width="56dp"
+                            android:layout_height="56dp"
                             android:layout_gravity="center"
                             android:scaleType="centerCrop"
-                            android:src="@drawable/ic_user"
-                            app:tint="#148369" />
+                            android:src="@drawable/ic_user" />
                     </FrameLayout>
 
                     <LinearLayout

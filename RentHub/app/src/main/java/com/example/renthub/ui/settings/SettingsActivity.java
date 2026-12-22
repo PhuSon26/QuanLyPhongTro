@@ -2,6 +2,7 @@ package com.example.renthub.ui.settings;
 
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -15,10 +16,10 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.bumptech.glide.Glide;
 import com.example.renthub.R;
-import com.example.renthub.ui.chat.ChatActivity;
-import com.example.renthub.ui.chat.ChatRepository;
 import com.example.renthub.ui.auth.EditProfileActivity;
 import com.example.renthub.ui.auth.LoginActivity;
+import com.example.renthub.ui.chat.ChatActivity;
+import com.example.renthub.ui.chat.ChatRepository;
 import com.example.renthub.ui.invoice.Invoice;
 import com.example.renthub.ui.invoice.InvoiceListActivity;
 import com.example.renthub.ui.invoice.TenantInvoiceDetailActivity;
@@ -69,8 +70,11 @@ public class SettingsActivity extends AppCompatActivity {
 
     private void setupChatNavigation() {
         badgeHomeChatDot = findViewById(R.id.badgeHomeChatDot);
-        findViewById(R.id.btnHomeChat).setOnClickListener(v ->
-                startActivity(new Intent(this, ChatActivity.class)));
+        View btnHomeChat = findViewById(R.id.btnHomeChat);
+        if (btnHomeChat != null) {
+            btnHomeChat.setOnClickListener(v ->
+                    startActivity(new Intent(this, ChatActivity.class)));
+        }
     }
 
     @Override
@@ -152,12 +156,19 @@ public class SettingsActivity extends AppCompatActivity {
                             tvSettingsPhone.setText(phone);
                         }
 
-                        if (!TextUtils.isEmpty(avatarUrl) && imgSettingsAvatar != null) {
-                            Glide.with(this)
-                                    .load(avatarUrl)
-                                    .circleCrop()
-                                    .placeholder(R.drawable.ic_user)
-                                    .into(imgSettingsAvatar);
+                        if (imgSettingsAvatar != null) {
+                            if (!TextUtils.isEmpty(avatarUrl)) {
+                                imgSettingsAvatar.setImageTintList(null); // Xóa lớp phủ màu xanh
+                                Glide.with(this)
+                                        .load(avatarUrl)
+                                        .circleCrop()
+                                        .placeholder(R.drawable.ic_user)
+                                        .error(R.drawable.ic_user)
+                                        .into(imgSettingsAvatar);
+                            } else {
+                                imgSettingsAvatar.setImageResource(R.drawable.ic_user);
+                                imgSettingsAvatar.setImageTintList(ColorStateList.valueOf(Color.parseColor("#148369")));
+                            }
                         }
 
                         currentRole = role != null ? role : "";
@@ -168,11 +179,11 @@ public class SettingsActivity extends AppCompatActivity {
                         if (isLandlord) {
                             tvSettingsRoleBadge.setText("CHỦ TRỌ");
                             tvSettingsRoleBadge.setTextColor(Color.parseColor("#148369"));
-                            tvSettingsRoleBadge.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#E3F5ED")));
+                            tvSettingsRoleBadge.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#E3F5ED")));
                         } else {
                             tvSettingsRoleBadge.setText("NGƯỜI THUÊ");
                             tvSettingsRoleBadge.setTextColor(Color.parseColor("#2563A6"));
-                            tvSettingsRoleBadge.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#EAF1FC")));
+                            tvSettingsRoleBadge.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#EAF1FC")));
                         }
                     }
                 });
@@ -278,127 +289,26 @@ public class SettingsActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * TÌM KIẾM HÓA ĐƠN TRỌN GÓI DÀNH CHO NGƯỜI THUÊ:
-     * Khớp lần lượt qua các trường: UID -> Email -> Họ tên -> Phòng người dùng thuê -> Collection "rooms".
-     */
     private void loadTenantInvoiceAndNavigate() {
         FirebaseUser currentUser = mAuth.getCurrentUser();
         if (currentUser == null) return;
 
         String uid = currentUser.getUid();
-        String email = currentUser.getEmail() != null ? currentUser.getEmail().trim() : "";
 
-        // 1. Lấy thông tin tài khoản người dùng
-        db.collection("users").document(uid).get().addOnSuccessListener(userDoc -> {
-            String fullName = (userDoc.exists() && userDoc.getString("fullName") != null) ? userDoc.getString("fullName").trim() : "";
-            String userRoomName = (userDoc.exists() && userDoc.getString("roomName") != null) ? userDoc.getString("roomName").trim() : "";
-            String userRoomId = (userDoc.exists() && userDoc.getString("roomId") != null) ? userDoc.getString("roomId").trim() : "";
-
-            // 2. Lấy danh sách hóa đơn và so sánh đối chiếu nhiều tiêu chí
-            db.collection("invoices").get().addOnSuccessListener(querySnapshot -> {
-                DocumentSnapshot matchedDoc = null;
-
-                for (DocumentSnapshot doc : querySnapshot.getDocuments()) {
-                    String invTenantId = doc.getString("tenantId");
-                    String invTenantEmail = doc.getString("tenantEmail");
-                    String invTenantName = doc.getString("tenantName");
-                    String invRoomName = doc.getString("roomName");
-                    String invRoomId = doc.getString("roomId");
-
-                    // Khớp UID
-                    if (invTenantId != null && invTenantId.equals(uid)) {
-                        matchedDoc = doc;
-                        break;
-                    }
-                    // Khớp Email
-                    if (!email.isEmpty() && invTenantEmail != null && invTenantEmail.equalsIgnoreCase(email)) {
-                        matchedDoc = doc;
-                        break;
-                    }
-                    // Khớp Họ tên
-                    if (!fullName.isEmpty() && invTenantName != null && invTenantName.equalsIgnoreCase(fullName)) {
-                        matchedDoc = doc;
-                        break;
-                    }
-                    // Khớp Tên phòng
-                    if (!userRoomName.isEmpty() && invRoomName != null && invRoomName.equalsIgnoreCase(userRoomName)) {
-                        matchedDoc = doc;
-                        break;
-                    }
-                    // Khớp Room ID
-                    if (!userRoomId.isEmpty() && invRoomId != null && invRoomId.equalsIgnoreCase(userRoomId)) {
-                        matchedDoc = doc;
-                        break;
-                    }
-                }
-
-                if (matchedDoc != null) {
-                    openTenantInvoiceDetail(matchedDoc);
-                } else {
-                    // Tiếp tục tìm phòng của người thuê trong collection "rooms" để tìm đúng hóa đơn phòng đó
-                    checkRoomsAndFindInvoice(uid, email, fullName);
-                }
-            }).addOnFailureListener(e ->
-                    Toast.makeText(this, "Bạn chưa có hóa đơn thanh toán nào!", Toast.LENGTH_SHORT).show()
-            );
-        }).addOnFailureListener(e ->
-                Toast.makeText(this, "Bạn chưa có hóa đơn thanh toán nào!", Toast.LENGTH_SHORT).show()
-        );
-    }
-
-    private void checkRoomsAndFindInvoice(String uid, String email, String fullName) {
-        db.collection("rooms").get().addOnSuccessListener(roomsSnapshot -> {
-            String rentedRoomName = "";
-            String rentedRoomId = "";
-
-            for (DocumentSnapshot roomDoc : roomsSnapshot.getDocuments()) {
-                String rTenantId = roomDoc.getString("tenantId");
-                String rTenantEmail = roomDoc.getString("tenantEmail");
-                String rTenantName = roomDoc.getString("tenantName");
-
-                if ((rTenantId != null && rTenantId.equals(uid)) ||
-                        (!email.isEmpty() && rTenantEmail != null && rTenantEmail.equalsIgnoreCase(email)) ||
-                        (!fullName.isEmpty() && rTenantName != null && rTenantName.equalsIgnoreCase(fullName))) {
-                    rentedRoomId = roomDoc.getId();
-                    rentedRoomName = roomDoc.getString("roomName");
-                    if (rentedRoomName == null) rentedRoomName = roomDoc.getString("name");
-                    break;
-                }
-            }
-
-            final String finalRoomName = rentedRoomName != null ? rentedRoomName.trim() : "";
-            final String finalRoomId = rentedRoomId;
-
-            if (!finalRoomName.isEmpty() || !finalRoomId.isEmpty()) {
-                db.collection("invoices").get().addOnSuccessListener(invSnapshot -> {
-                    DocumentSnapshot foundDoc = null;
-                    for (DocumentSnapshot doc : invSnapshot.getDocuments()) {
-                        String invRoomName = doc.getString("roomName");
-                        String invRoomId = doc.getString("roomId");
-
-                        if (!finalRoomName.isEmpty() && invRoomName != null && invRoomName.equalsIgnoreCase(finalRoomName)) {
-                            foundDoc = doc;
-                            break;
-                        }
-                        if (!finalRoomId.isEmpty() && invRoomId != null && invRoomId.equalsIgnoreCase(finalRoomId)) {
-                            foundDoc = doc;
-                            break;
-                        }
-                    }
-
-                    if (foundDoc != null) {
-                        openTenantInvoiceDetail(foundDoc);
+        // Lọc trực tiếp theo tenantId để đúng với Firestore Security Rules
+        db.collection("invoices")
+                .whereEqualTo("tenantId", uid)
+                .get()
+                .addOnSuccessListener(querySnapshot -> {
+                    if (!querySnapshot.isEmpty()) {
+                        openTenantInvoiceDetail(querySnapshot.getDocuments().get(0));
                     } else {
                         Toast.makeText(this, "Bạn chưa có hóa đơn thanh toán nào!", Toast.LENGTH_SHORT).show();
                     }
-                });
-            } else {
-                Toast.makeText(this, "Bạn chưa có hóa đơn thanh toán nào!", Toast.LENGTH_SHORT).show();
-            }
-        }).addOnFailureListener(e ->
-                Toast.makeText(this, "Bạn chưa có hóa đơn thanh toán nào!", Toast.LENGTH_SHORT).show()
-        );
+                })
+                .addOnFailureListener(e ->
+                        Toast.makeText(this, "Bạn chưa có hóa đơn thanh toán nào!", Toast.LENGTH_SHORT).show()
+                );
     }
 
     private void openTenantInvoiceDetail(DocumentSnapshot doc) {

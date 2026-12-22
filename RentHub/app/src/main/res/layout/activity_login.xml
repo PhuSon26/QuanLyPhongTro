@@ -210,67 +210,6 @@
             app:layout_constraintTop_toBottomOf="@id/btnLogin"
             tools:visibility="visible" />
 
-        <!-- Dòng chữ "Hoặc" -->
-        <LinearLayout
-            android:id="@+id/llDivider"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="24dp"
-            android:layout_marginTop="16dp"
-            android:layout_marginEnd="24dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/tvErrorMessage">
-
-            <View
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1"
-                android:background="#E5E7EB" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="16dp"
-                android:layout_marginEnd="16dp"
-                android:text="Hoặc"
-                android:textColor="#9CA3AF"
-                android:textSize="14sp" />
-
-            <View
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1"
-                android:background="#E5E7EB" />
-        </LinearLayout>
-
-        <!-- Nút Đăng nhập bằng Google -->
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnGoogleLogin"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-            android:layout_width="0dp"
-            android:layout_height="55dp"
-            android:layout_marginStart="24dp"
-            android:layout_marginTop="24dp"
-            android:layout_marginEnd="24dp"
-            android:text="Đăng nhập bằng Google"
-            android:textAllCaps="false"
-            android:textColor="#374151"
-            android:textSize="16sp"
-            android:textStyle="bold"
-            app:cornerRadius="12dp"
-            app:icon="@drawable/ic_google"
-            app:iconGravity="textStart"
-            app:iconPadding="10dp"
-            app:iconTint="@null"
-            app:strokeColor="#E5E7EB"
-            app:strokeWidth="1dp"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/llDivider" />
-
         <!-- Dòng chữ Đăng ký -->
         <LinearLayout
             android:layout_width="wrap_content"
@@ -281,7 +220,7 @@
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/btnGoogleLogin">
+            app:layout_constraintTop_toBottomOf="@id/tvErrorMessage">
 
             <TextView
                 android:layout_width="wrap_content"
